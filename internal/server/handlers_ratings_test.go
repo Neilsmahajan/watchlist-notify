@@ -342,8 +342,11 @@ func TestLinkIMDbRatingsAgainClearsOldStrikesAndRemovesNothing(t *testing.T) {
 
 func TestLinkIMDbRatingsIsNotStoredWhenThePreviousRowsCannotBeCleared(t *testing.T) {
 	for _, tc := range []struct{ name, source, method string }{
-		{"same user", testRater, "ClearIMDbRatingMissingMarks"},
-		{"another user", otherRater, "DeleteIMDbRatings"},
+		{"same user, marks not cleared", testRater, "ClearIMDbRatingMissingMarks"},
+		{"same user, link not stored", testRater, "LinkIMDbRatings"},
+		// The earlier shelf must survive a replacement that fails.
+		{"another user, link not stored", otherRater, "LinkIMDbRatings"},
+		{"another user, link not read", otherRater, "GetIMDbRatingsLink"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRatingsHarness(t)
@@ -362,7 +365,63 @@ func TestLinkIMDbRatingsIsNotStoredWhenThePreviousRowsCannotBeCleared(t *testing
 			if rows := h.rows(); len(rows) != 1 || rows[ttID(603)] == nil {
 				t.Errorf("rows = %v; want the earlier ones", rows)
 			}
+			delete(h.store.Fail, tc.method)
+			list := h.json(h.request(http.MethodGet, "/api/ratings", ""), http.StatusOK)
+			if items := list["items"].([]any); len(items) != 1 || items[0].(map[string]any)["imdb_id"] != ttID(603) {
+				t.Errorf("shelf = %v; want the earlier link's", items)
+			}
 		})
+	}
+}
+
+// Replacing the link stores the new link before the earlier rows go. If they
+// cannot be deleted then, they stay stored but never surface: they are not of
+// the new link's generation (and the daily sync deletes them).
+func TestLinkIMDbRatingsOfAnotherUserHidesRowsItCouldNotDelete(t *testing.T) {
+	h := newRatingsHarness(t)
+	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9}, fakeRating{ttID(605), "movie", 2})
+	h.reader.put(otherRater, fakeRating{ttID(605), "movie", 7})
+	h.json(h.linkRatings(testRater), http.StatusOK)
+	first := h.storedLink().Generation
+	h.rewindRatings(time.Hour)
+	h.store.Fail["DeleteStaleIMDbRatings"] = errors.New("mongo: connection reset")
+
+	body := h.json(h.linkRatings(otherRater), http.StatusOK)
+
+	link := h.storedLink()
+	if link.IMDbUserID != otherRater || link.Generation.IsZero() || link.Generation == first {
+		t.Errorf("link = %+v; want %s under a new generation", link, otherRater)
+	}
+	if stored := body["result"].(map[string]any)["stored"]; stored != 1.0 {
+		t.Errorf("result.stored = %v, want 1 (the earlier rows do not count)", stored)
+	}
+	if n := len(h.store.Ratings(h.user.ID)); n != 3 {
+		t.Errorf("%d rows stored, want 3: the new one beside the two left behind", n)
+	}
+	delete(h.store.Fail, "DeleteStaleIMDbRatings")
+	list := h.json(h.request(http.MethodGet, "/api/ratings", ""), http.StatusOK)
+	items := list["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["score"] != 7.0 {
+		t.Errorf("shelf = %v; want only %s's rating of %s (7)", items, otherRater, ttID(605))
+	}
+}
+
+// Linking the same IMDb user again keeps the generation, and with it the
+// rows.
+func TestLinkIMDbRatingsAgainKeepsTheGeneration(t *testing.T) {
+	h := newRatingsHarness(t)
+	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9})
+	h.json(h.linkRatings(testRater), http.StatusOK)
+	first, row := h.storedLink().Generation, h.rows()[ttID(603)]
+	h.rewindRatings(time.Hour)
+
+	h.json(h.linkRatings(testRater), http.StatusOK)
+
+	if gen := h.storedLink().Generation; gen != first || first.IsZero() {
+		t.Errorf("generation %s, want %s kept", gen.Hex(), first.Hex())
+	}
+	if again := h.rows()[ttID(603)]; again == nil || again.ID != row.ID {
+		t.Errorf("row = %+v; want the same row kept", again)
 	}
 }
 

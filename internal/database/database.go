@@ -48,16 +48,17 @@ type Service interface {
 
 	// Stored IMDb ratings (imdb_ratings_repo.go). Every write is scoped to
 	// the user; marks and removals are conditional writes.
-	ListIMDbRatings(ctx context.Context, userID primitive.ObjectID) ([]*models.IMDbRating, error)
+	ListIMDbRatings(ctx context.Context, userID, generation primitive.ObjectID) ([]*models.IMDbRating, error)
 	InsertIMDbRatings(ctx context.Context, rows []*models.IMDbRating) ([]*models.IMDbRating, error)
 	UpdateIMDbRatingScores(ctx context.Context, userID primitive.ObjectID, scores []models.IMDbRatingScore, at time.Time) (int, error)
 	MatchIMDbRatings(ctx context.Context, userID primitive.ObjectID, matches []models.IMDbRatingMatch, at time.Time) (int, error)
 	MarkIMDbRatingsUnmatched(ctx context.Context, userID primitive.ObjectID, ids []primitive.ObjectID, at time.Time) (int, error)
 	MarkIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID, since time.Time) (bool, error)
 	ClearIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID) (bool, error)
-	ClearIMDbRatingMissingMarks(ctx context.Context, userID primitive.ObjectID) (int, error)
+	ClearIMDbRatingMissingMarks(ctx context.Context, userID, generation primitive.ObjectID) (int, error)
 	DeleteMissingIMDbRating(ctx context.Context, userID, id primitive.ObjectID, missingSince time.Time) (bool, error)
 	DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error)
+	DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error)
 	DistinctRatedTitles(ctx context.Context) ([]models.TitleRef, error)
 
 	CreateWatchlistItem(ctx context.Context, item *models.WatchlistItem) error
@@ -277,13 +278,15 @@ func ensureIndexes(ctx context.Context, db *mongo.Database) error {
 		return err
 	}
 
-	// IMDb ratings: one row per user and IMDb title. The unique index is
-	// also the only one the queries need: every read and write but one is
-	// scoped by user_id, which leads it, and the exception (the distinct
-	// rated titles, once a day for the refresh) reads the whole collection.
+	// IMDb ratings: one row per user, link generation and IMDb title, so a
+	// new link's rows never collide with an earlier link's that are not
+	// deleted yet. The unique index is also the only one the queries need:
+	// every read and write but one is scoped by user_id, which leads it, and
+	// the exception (the distinct rated titles, once a day for the refresh)
+	// reads the whole collection.
 	_, err = db.Collection(collRatings).Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "imdb_id", Value: 1}},
-		Options: options.Index().SetUnique(true).SetName("uniq_user_imdb_id"),
+		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "generation", Value: 1}, {Key: "imdb_id", Value: 1}},
+		Options: options.Index().SetUnique(true).SetName("uniq_user_generation_imdb_id"),
 	})
 	if err != nil {
 		return err

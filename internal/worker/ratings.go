@@ -186,6 +186,7 @@ func (t *RatingsTask) Run(ctx context.Context) error {
 			"marked_missing", res.MarkedMissing,
 			"unmarked", res.Unmarked,
 			"removed", res.Removed,
+			"stale_removed", res.StaleRemoved,
 			"stored", res.State.Stored,
 			"pending", res.State.Pending,
 			"prune", string(res.Plan.Prune),

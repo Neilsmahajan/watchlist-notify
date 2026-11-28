@@ -126,7 +126,8 @@ func (s *Store) UpdateIMDbRatingsLink(ctx context.Context, userID primitive.Obje
 		return false, err
 	}
 	u, ok := s.users[userID]
-	if !ok || u.IMDbRatings == nil || u.IMDbRatings.IMDbUserID != link.IMDbUserID || !ms(u.IMDbRatings.LinkedAt).Equal(ms(link.LinkedAt)) {
+	if !ok || u.IMDbRatings == nil || u.IMDbRatings.IMDbUserID != link.IMDbUserID || u.IMDbRatings.Generation != link.Generation ||
+		!ms(u.IMDbRatings.LinkedAt).Equal(ms(link.LinkedAt)) {
 		return false, nil
 	}
 	u.IMDbRatings = &link
@@ -182,17 +183,23 @@ func (s *Store) ListIMDbRatingsLinkedUsers(ctx context.Context, attemptedBefore 
 
 // --- IMDb rating rows ---
 
-func (s *Store) ListIMDbRatings(ctx context.Context, userID primitive.ObjectID) ([]*models.IMDbRating, error) {
+func (s *Store) ListIMDbRatings(ctx context.Context, userID, generation primitive.ObjectID) ([]*models.IMDbRating, error) {
 	unlock, err := s.begin(ctx, "ListIMDbRatings")
 	defer unlock()
 	if err != nil {
 		return nil, err
 	}
-	return s.ratingsOf(userID), nil
+	var out []*models.IMDbRating
+	for _, r := range s.ratingsOf(userID) {
+		if r.Generation == generation {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
-// InsertIMDbRatings skips rows the unique index (user_id, imdb_id) would
-// refuse, like the real unordered insert.
+// InsertIMDbRatings skips rows the unique index (user_id, generation,
+// imdb_id) would refuse, like the real unordered insert.
 func (s *Store) InsertIMDbRatings(ctx context.Context, rows []*models.IMDbRating) ([]*models.IMDbRating, error) {
 	unlock, err := s.begin(ctx, "InsertIMDbRatings")
 	defer unlock()
@@ -206,7 +213,7 @@ func (s *Store) InsertIMDbRatings(ctx context.Context, rows []*models.IMDbRating
 		}
 		dup := false
 		for _, r := range s.ratings {
-			if r.UserID == row.UserID && r.IMDbID == row.IMDbID {
+			if r.UserID == row.UserID && r.Generation == row.Generation && r.IMDbID == row.IMDbID {
 				dup = true
 				break
 			}
@@ -307,7 +314,7 @@ func (s *Store) ClearIMDbRatingMissing(ctx context.Context, userID, id primitive
 	return true, nil
 }
 
-func (s *Store) ClearIMDbRatingMissingMarks(ctx context.Context, userID primitive.ObjectID) (int, error) {
+func (s *Store) ClearIMDbRatingMissingMarks(ctx context.Context, userID, generation primitive.ObjectID) (int, error) {
 	unlock, err := s.begin(ctx, "ClearIMDbRatingMissingMarks")
 	defer unlock()
 	if err != nil {
@@ -315,7 +322,7 @@ func (s *Store) ClearIMDbRatingMissingMarks(ctx context.Context, userID primitiv
 	}
 	n := 0
 	for _, r := range s.ratings {
-		if r.UserID == userID && r.MissingSince != nil {
+		if r.UserID == userID && r.Generation == generation && r.MissingSince != nil {
 			r.MissingSince = nil
 			n++
 			s.Writes++
@@ -352,10 +359,23 @@ func (s *Store) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID
 	if err != nil {
 		return 0, err
 	}
+	return s.deleteRatings(func(r *models.IMDbRating) bool { return r.UserID == userID }), nil
+}
+
+func (s *Store) DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error) {
+	unlock, err := s.begin(ctx, "DeleteStaleIMDbRatings")
+	defer unlock()
+	if err != nil {
+		return 0, err
+	}
+	return s.deleteRatings(func(r *models.IMDbRating) bool { return r.UserID == userID && r.Generation != keep }), nil
+}
+
+func (s *Store) deleteRatings(match func(*models.IMDbRating) bool) int {
 	kept := s.ratings[:0]
 	n := 0
 	for _, r := range s.ratings {
-		if r.UserID == userID {
+		if match(r) {
 			n++
 			continue
 		}
@@ -365,7 +385,7 @@ func (s *Store) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID
 	if n > 0 {
 		s.Writes++
 	}
-	return n, nil
+	return n
 }
 
 func (s *Store) DistinctRatedTitles(ctx context.Context) ([]models.TitleRef, error) {

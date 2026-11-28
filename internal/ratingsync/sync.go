@@ -30,7 +30,7 @@ const (
 // Store is the persistence a sync needs. database.Service satisfies it.
 type Store interface {
 	GetIMDbRatingsLink(ctx context.Context, userID primitive.ObjectID) (*models.IMDbRatingsLink, error)
-	ListIMDbRatings(ctx context.Context, userID primitive.ObjectID) ([]*models.IMDbRating, error)
+	ListIMDbRatings(ctx context.Context, userID, generation primitive.ObjectID) ([]*models.IMDbRating, error)
 	InsertIMDbRatings(ctx context.Context, rows []*models.IMDbRating) ([]*models.IMDbRating, error)
 	UpdateIMDbRatingScores(ctx context.Context, userID primitive.ObjectID, scores []models.IMDbRatingScore, at time.Time) (int, error)
 	MatchIMDbRatings(ctx context.Context, userID primitive.ObjectID, matches []models.IMDbRatingMatch, at time.Time) (int, error)
@@ -38,6 +38,7 @@ type Store interface {
 	MarkIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID, since time.Time) (bool, error)
 	ClearIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID) (bool, error)
 	DeleteMissingIMDbRating(ctx context.Context, userID, id primitive.ObjectID, missingSince time.Time) (bool, error)
+	DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error)
 }
 
 // Reader is the part of the IMDb client that reads ratings.
@@ -146,7 +147,10 @@ type Result struct {
 	Unmarked        int
 	MarkedMissing   int
 	Removed         int
-	Lookups         int
+	// StaleRemoved counts rows of earlier link generations the daily sync
+	// deleted: what a replaced link left when its cleanup failed.
+	StaleRemoved int
+	Lookups      int
 	// NewTitles are the TMDb titles of rows that were matched in this run,
 	// for storing availability baselines.
 	NewTitles []models.TitleRef
@@ -226,7 +230,8 @@ func (s *Syncer) Sync(ctx context.Context, req Request) Result {
 			res.LeaseExpired = true
 		case err != nil:
 			res.Err = fmt.Errorf("read link: %w", err)
-		case link == nil || link.IMDbUserID != req.Link.IMDbUserID || !link.LinkedAt.Equal(req.Link.LinkedAt):
+		case link == nil || link.IMDbUserID != req.Link.IMDbUserID || link.Generation != req.Link.Generation ||
+			!link.LinkedAt.Equal(req.Link.LinkedAt):
 			res.LinkChanged = true
 		default:
 			return true
@@ -237,10 +242,22 @@ func (s *Syncer) Sync(ctx context.Context, req Request) Result {
 	if !linkHeld() {
 		return s.finish(res, nil, false, at)
 	}
+	gen := req.Link.Generation
+	// Rows of earlier generations are never read or shown; a link request
+	// deletes them once its new link is stored, and if that failed the
+	// daily sync does, under its claim, which keeps the link as it is. A
+	// failure here stops nothing: they wait for the next day.
+	if req.Mode == ModeSync && !req.DryRun {
+		_, _ = leased(func(ctx context.Context) error {
+			var err error
+			res.StaleRemoved, err = s.store.DeleteStaleIMDbRatings(ctx, req.UserID, gen)
+			return err
+		})
+	}
 	var existing []*models.IMDbRating
 	if _, err := leased(func(ctx context.Context) error {
 		var err error
-		existing, err = s.store.ListIMDbRatings(ctx, req.UserID)
+		existing, err = s.store.ListIMDbRatings(ctx, req.UserID, gen)
 		return err
 	}); err != nil {
 		res.Err = fmt.Errorf("list ratings: %w", err)
@@ -283,14 +300,14 @@ func (s *Syncer) Sync(ctx context.Context, req Request) Result {
 		res.MarkedMissing, res.Removed = len(p.MarkMissing), len(p.Remove)
 		return s.finish(res, Simulate(req.UserID, existing, p, at), true, at)
 	}
-	s.apply(&res, req.UserID, at, leased, linkHeld)
+	s.apply(&res, req.UserID, gen, at, leased, linkHeld)
 
 	// The counts on the link are the rows as stored now. If they cannot be
 	// read, the counts are left as they were.
 	var rows []*models.IMDbRating
 	held, err := leased(func(ctx context.Context) error {
 		var err error
-		rows, err = s.store.ListIMDbRatings(ctx, req.UserID)
+		rows, err = s.store.ListIMDbRatings(ctx, req.UserID, gen)
 		return err
 	})
 	if !held || err != nil {
@@ -301,7 +318,7 @@ func (s *Syncer) Sync(ctx context.Context, req Request) Result {
 
 // apply makes the plan's writes, in order, stopping at the first failure or
 // when the lease is over.
-func (s *Syncer) apply(res *Result, userID primitive.ObjectID, at time.Time, leased func(func(context.Context) error) (bool, error), linkHeld func() bool) {
+func (s *Syncer) apply(res *Result, userID, gen primitive.ObjectID, at time.Time, leased func(func(context.Context) error) (bool, error), linkHeld func() bool) {
 	p := res.Plan
 	step := func(what string, call func(ctx context.Context) error) bool {
 		if res.Err != nil || res.LeaseExpired || res.LinkChanged {
@@ -326,7 +343,7 @@ func (s *Syncer) apply(res *Result, userID primitive.ObjectID, at time.Time, lea
 	}
 	if len(p.Insert) > 0 {
 		step("insert ratings", func(ctx context.Context) error {
-			inserted, err := s.store.InsertIMDbRatings(ctx, newRows(userID, p.Insert, at))
+			inserted, err := s.store.InsertIMDbRatings(ctx, newRows(userID, gen, p.Insert, at))
 			res.Inserted = len(inserted)
 			for _, row := range inserted {
 				if ref, ok := row.TitleRef(); ok {
@@ -431,11 +448,11 @@ func readFailure(r Read) (failed bool, status, code string) {
 	return false, "", ""
 }
 
-func newRows(userID primitive.ObjectID, adds []NewRating, at time.Time) []*models.IMDbRating {
+func newRows(userID, gen primitive.ObjectID, adds []NewRating, at time.Time) []*models.IMDbRating {
 	rows := make([]*models.IMDbRating, len(adds))
 	for i, add := range adds {
 		row := &models.IMDbRating{
-			UserID: userID, IMDbID: add.IMDbID, MediaType: add.MediaType,
+			UserID: userID, Generation: gen, IMDbID: add.IMDbID, MediaType: add.MediaType,
 			Score: add.Score, RatedAt: add.RatedAt, FirstSeenAt: at, UpdatedAt: at,
 		}
 		switch {
@@ -503,5 +520,5 @@ func Simulate(userID primitive.ObjectID, existing []*models.IMDbRating, p Plan, 
 			kept = append(kept, row)
 		}
 	}
-	return append(kept, newRows(userID, p.Insert, at)...)
+	return append(kept, newRows(userID, primitive.NilObjectID, p.Insert, at)...)
 }

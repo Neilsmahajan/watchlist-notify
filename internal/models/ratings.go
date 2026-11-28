@@ -15,6 +15,13 @@ type IMDbRatingsLink struct {
 	// IMDbUserID is the IMDb user whose ratings are read (ur…).
 	IMDbUserID string    `bson:"imdb_user_id" json:"imdb_user_id"`
 	LinkedAt   time.Time `bson:"linked_at" json:"linked_at"`
+	// Generation identifies the rows stored under this link: each row carries
+	// it, and only rows of the link's generation are read, listed or counted.
+	// Linking another IMDb user starts a new generation, and the rows of
+	// earlier ones are deleted only once the new link is stored. Linking the
+	// same IMDb user again keeps it. Zero (absent) is the generation of rows
+	// written before generations existed.
+	Generation primitive.ObjectID `bson:"generation,omitempty" json:"-"`
 	// LastAttemptAt is when the ratings were last read, successfully or not.
 	LastAttemptAt *time.Time `bson:"last_attempt_at,omitempty" json:"last_attempt_at,omitempty"`
 	// LastSyncedAt is when they were last read completely.
@@ -72,7 +79,10 @@ const (
 type IMDbRating struct {
 	ID     primitive.ObjectID `bson:"_id,omitempty" json:"-"`
 	UserID primitive.ObjectID `bson:"user_id" json:"-"`
-	IMDbID string             `bson:"imdb_id" json:"imdb_id"`
+	// Generation is the generation of the link the row was stored under
+	// (IMDbRatingsLink.Generation).
+	Generation primitive.ObjectID `bson:"generation,omitempty" json:"-"`
+	IMDbID     string             `bson:"imdb_id" json:"imdb_id"`
 	// MediaType is MediaTypeMovie or MediaTypeTV: TMDb's type once the title
 	// is matched, until then what IMDb's title type suggests.
 	MediaType string `bson:"media_type" json:"media_type"`

@@ -71,14 +71,16 @@ func (s *service) GetIMDbRatingsLink(ctx context.Context, userID primitive.Objec
 }
 
 // UpdateIMDbRatingsLink stores the outcome of a read, but only if the link is
-// still the one the read was for: the same IMDb user, linked at the same
-// moment. It reports false when the user unlinked or linked again meanwhile.
+// still the one the read was for: the same IMDb user and generation, linked
+// at the same moment. It reports false when the user unlinked or linked again
+// meanwhile.
 func (s *service) UpdateIMDbRatingsLink(ctx context.Context, userID primitive.ObjectID, link models.IMDbRatingsLink) (bool, error) {
 	collection := s.db.Database(databaseName).Collection(collUsers)
 	res, err := collection.UpdateOne(ctx, bson.M{
 		"_id":                       userID,
 		"imdb_ratings.imdb_user_id": link.IMDbUserID,
 		"imdb_ratings.linked_at":    link.LinkedAt,
+		"imdb_ratings.generation":   generationValue(link.Generation),
 	}, bson.M{"$set": bson.M{"imdb_ratings": link}})
 	if err != nil {
 		return false, err

@@ -1195,7 +1195,8 @@ paths:
         scores and dates against IMDb title IDs; everything else comes from TMDb.
         A link request within 60 seconds of a read of the user''s ratings (by an earlier
         request or by the daily sync) is refused with 429. Linking another IMDb user
-        deletes the ratings stored for the previous one first.'
+        replaces the ratings stored for the previous one: they stay in place until
+        the new link is stored, and are deleted after.'
       parameters:
       - description: The IMDb user ID or URL
         in: body

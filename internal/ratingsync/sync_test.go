@@ -11,6 +11,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/models"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/storetest"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 const urID = "ur10000001"
@@ -351,6 +352,11 @@ func TestSyncWritesNothingForAChangedLink(t *testing.T) {
 			l.IMDbUserID = "ur20000002"
 			_ = f.store.LinkIMDbRatings(context.Background(), f.user.ID, l)
 		},
+		"another generation": func(f *fixture) {
+			l := f.link
+			l.Generation = primitive.NewObjectID()
+			_ = f.store.LinkIMDbRatings(context.Background(), f.user.ID, l)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, standardRead())
@@ -364,6 +370,51 @@ func TestSyncWritesNothingForAChangedLink(t *testing.T) {
 				t.Error("looked titles up for a link that is gone")
 			}
 		})
+	}
+}
+
+// A sync reads, writes and counts only the rows of its link's generation.
+// What earlier links left is never read; the daily sync deletes it, linking
+// leaves that to the link request.
+func TestSyncKeepsToItsGenerationAndDeletesEarlierOnes(t *testing.T) {
+	f := newFixture(t, standardRead())
+	f.link.Generation = primitive.NewObjectID()
+	if err := f.store.LinkIMDbRatings(context.Background(), f.user.ID, f.link); err != nil {
+		t.Fatal(err)
+	}
+	earlier := primitive.NewObjectID()
+	f.store.AddRating(&models.IMDbRating{UserID: f.user.ID, Generation: earlier, IMDbID: "tt0000001", MediaType: models.MediaTypeMovie, Score: 2})
+	f.store.AddRating(&models.IMDbRating{UserID: f.user.ID, IMDbID: "tt0000099", MediaType: models.MediaTypeMovie, Score: 3})
+
+	res := f.run(ModeLink, now)
+	if res.Err != nil {
+		t.Fatalf("link: %v", res.Err)
+	}
+	if res.Inserted != 4 || res.State.Stored != 4 || res.StaleRemoved != 0 {
+		t.Errorf("link: inserted %d, stored %d, stale removed %d; want 4, 4, 0 (an earlier generation is no conflict)", res.Inserted, res.State.Stored, res.StaleRemoved)
+	}
+	if n := len(f.store.Ratings(f.user.ID)); n != 6 {
+		t.Errorf("%d rows stored, want 6: linking leaves the earlier rows to the link request", n)
+	}
+
+	res = f.run(ModeSync, now.Add(24*time.Hour))
+	if res.Err != nil {
+		t.Fatalf("sync: %v", res.Err)
+	}
+	if res.StaleRemoved != 2 {
+		t.Errorf("stale removed = %d, want 2", res.StaleRemoved)
+	}
+	rows := f.store.Ratings(f.user.ID)
+	if len(rows) != 4 {
+		t.Fatalf("%d rows after the sync, want 4", len(rows))
+	}
+	for _, r := range rows {
+		if r.Generation != f.link.Generation {
+			t.Errorf("row %s has generation %s, want the link's", r.IMDbID, r.Generation.Hex())
+		}
+		if r.IMDbID == "tt0000001" && r.Score != 9 {
+			t.Errorf("tt0000001 score = %d; the earlier generation's row leaked in", r.Score)
+		}
 	}
 }
 

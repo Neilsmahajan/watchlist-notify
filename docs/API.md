@@ -583,8 +583,10 @@ the daily sync matches the rest.
 
 From then on the worker reads the ratings once a day, after the IMDb list
 sync. A rating is removed only after two complete daily reads, at least 12
-hours apart, no longer had it. Linking another IMDb user deletes the ratings
-stored for the previous one first.
+hours apart, no longer had it. Linking another IMDb user replaces the
+ratings stored for the previous one: they stay the shelf until the new link
+is stored, and are deleted after it. If the new link cannot be stored, the
+previous link and its shelf are unchanged.
 
 **Response:**
 

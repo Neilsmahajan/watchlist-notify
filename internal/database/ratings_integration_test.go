@@ -23,9 +23,16 @@ func ratingRow(user primitive.ObjectID, imdbID string, score int, at time.Time) 
 	}
 }
 
+// mustListRatings lists the user's rows of the zero generation, which the
+// rows of these tests have unless they say otherwise.
 func mustListRatings(t *testing.T, srv Service, user primitive.ObjectID) map[string]*models.IMDbRating {
 	t.Helper()
-	rows, err := srv.ListIMDbRatings(context.Background(), user)
+	return mustListGeneration(t, srv, user, primitive.NilObjectID)
+}
+
+func mustListGeneration(t *testing.T, srv Service, user, gen primitive.ObjectID) map[string]*models.IMDbRating {
+	t.Helper()
+	rows, err := srv.ListIMDbRatings(context.Background(), user, gen)
 	if err != nil {
 		t.Fatalf("ListIMDbRatings: %v", err)
 	}
@@ -36,6 +43,9 @@ func mustListRatings(t *testing.T, srv Service, user primitive.ObjectID) map[str
 		}
 		if row.UserID != user {
 			t.Errorf("another user's row was listed: %+v", row)
+		}
+		if row.Generation != gen {
+			t.Errorf("a row of generation %s was listed for %s", row.Generation.Hex(), gen.Hex())
 		}
 		byID[row.IMDbID] = row
 	}
@@ -48,8 +58,8 @@ func TestIMDbRatingRows(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	alice, bob := primitive.NewObjectID(), primitive.NewObjectID()
 
-	if names := indexNames(t, srv.db.Database(databaseName).Collection(collRatings)); !names["uniq_user_imdb_id"] {
-		t.Errorf("imdb_ratings indexes = %v; want uniq_user_imdb_id", names)
+	if names := indexNames(t, srv.db.Database(databaseName).Collection(collRatings)); !names["uniq_user_generation_imdb_id"] {
+		t.Errorf("imdb_ratings indexes = %v; want uniq_user_generation_imdb_id", names)
 	}
 
 	// Inserting: a row already stored is skipped, not an error, and another
@@ -202,7 +212,7 @@ func TestIMDbRatingRows(t *testing.T) {
 			t.Fatalf("mark: %v, %v", ok, err)
 		}
 	}
-	if n, err := srv.ClearIMDbRatingMissingMarks(ctx, alice); err != nil || n != 2 {
+	if n, err := srv.ClearIMDbRatingMissingMarks(ctx, alice, primitive.NilObjectID); err != nil || n != 2 {
 		t.Errorf("ClearIMDbRatingMissingMarks: %d, %v; want 2", n, err)
 	}
 	for id, r := range mustListRatings(t, srv, alice) {
@@ -223,6 +233,81 @@ func TestIMDbRatingRows(t *testing.T) {
 	}
 	if n, err := srv.DeleteIMDbRatings(ctx, alice); err != nil || n != 0 {
 		t.Errorf("second opt-out: %d, %v", n, err)
+	}
+}
+
+// Rows are kept per link generation: a new link's rows sit beside the rows
+// an earlier link left, without colliding, and only the earlier ones go.
+func TestIMDbRatingGenerations(t *testing.T) {
+	srv := New()
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	alice, bob := primitive.NewObjectID(), primitive.NewObjectID()
+	genA, genB := primitive.NewObjectID(), primitive.NewObjectID()
+	row := func(user, gen primitive.ObjectID, imdbID string) *models.IMDbRating {
+		r := ratingRow(user, imdbID, 8, at)
+		r.Generation = gen
+		return r
+	}
+
+	inserted, err := srv.InsertIMDbRatings(ctx, []*models.IMDbRating{
+		row(alice, primitive.NilObjectID, "tt9200001"), // before generations
+		row(alice, genA, "tt9200001"),
+		row(alice, genA, "tt9200002"),
+		row(alice, genB, "tt9200001"), // the same title under a new link
+		row(bob, genA, "tt9200001"),
+	})
+	if err != nil || len(inserted) != 5 {
+		t.Fatalf("insert: %d rows, %v; want 5 (one title per generation is no duplicate)", len(inserted), err)
+	}
+	if again, err := srv.InsertIMDbRatings(ctx, []*models.IMDbRating{row(alice, genB, "tt9200001")}); err != nil || len(again) != 0 {
+		t.Errorf("a duplicate within a generation: %d inserted, %v; want skipped", len(again), err)
+	}
+
+	for gen, want := range map[primitive.ObjectID]int{primitive.NilObjectID: 1, genA: 2, genB: 1} {
+		if rows := mustListGeneration(t, srv, alice, gen); len(rows) != want {
+			t.Errorf("generation %s: %d rows, want %d", gen.Hex(), len(rows), want)
+		}
+	}
+
+	// Marks are cleared per generation.
+	a := mustListGeneration(t, srv, alice, genA)["tt9200001"]
+	b := mustListGeneration(t, srv, alice, genB)["tt9200001"]
+	for _, id := range []primitive.ObjectID{a.ID, b.ID} {
+		if ok, err := srv.MarkIMDbRatingMissing(ctx, alice, id, at); err != nil || !ok {
+			t.Fatalf("mark: %v, %v", ok, err)
+		}
+	}
+	if n, err := srv.ClearIMDbRatingMissingMarks(ctx, alice, genB); err != nil || n != 1 {
+		t.Errorf("ClearIMDbRatingMissingMarks(genB): %d, %v; want 1", n, err)
+	}
+	if r := mustListGeneration(t, srv, alice, genA)["tt9200001"]; r.MissingSince == nil {
+		t.Error("clearing generation B's marks cleared generation A's")
+	}
+
+	// Replacing: every row of the user but generation B's goes, nobody
+	// else's.
+	if n, err := srv.DeleteStaleIMDbRatings(ctx, alice, genB); err != nil || n != 3 {
+		t.Errorf("DeleteStaleIMDbRatings(genB): %d, %v; want 3", n, err)
+	}
+	if rows := mustListGeneration(t, srv, alice, genB); len(rows) != 1 {
+		t.Errorf("generation B after the cleanup: %v", rows)
+	}
+	if rows := mustListGeneration(t, srv, alice, genA); len(rows) != 0 {
+		t.Errorf("generation A after the cleanup: %v", rows)
+	}
+	if rows := mustListRatings(t, srv, alice); len(rows) != 0 {
+		t.Errorf("rows from before generations after the cleanup: %v", rows)
+	}
+	if rows := mustListGeneration(t, srv, bob, genA); len(rows) != 1 {
+		t.Errorf("another user's rows after the cleanup: %v", rows)
+	}
+	// Keeping the zero generation deletes every row that has one.
+	if n, err := srv.DeleteStaleIMDbRatings(ctx, alice, primitive.NilObjectID); err != nil || n != 1 {
+		t.Errorf("DeleteStaleIMDbRatings(zero): %d, %v; want 1", n, err)
+	}
+	if _, err := srv.DeleteIMDbRatings(ctx, bob); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -303,7 +388,7 @@ func TestIMDbRatingsLink(t *testing.T) {
 	}
 
 	link := models.IMDbRatingsLink{
-		IMDbUserID: "ur91000001", LinkedAt: now, LastAttemptAt: &attempt, LastSyncedAt: &attempt,
+		IMDbUserID: "ur91000001", LinkedAt: now, Generation: primitive.NewObjectID(), LastAttemptAt: &attempt, LastSyncedAt: &attempt,
 		LastStatus: models.IMDbStatusOK, Total: 5, Skipped: 1, Stored: 4, Matched: 3, Unmatched: 1,
 	}
 	if err := srv.LinkIMDbRatings(ctx, primitive.NewObjectID(), link); !errors.Is(err, ErrUserNotFound) {
@@ -344,6 +429,11 @@ func TestIMDbRatingsLink(t *testing.T) {
 	other.IMDbUserID = "ur91000002"
 	if ok, err := srv.UpdateIMDbRatingsLink(ctx, user.ID, other); err != nil || ok {
 		t.Errorf("outcome for another IMDb user: %v, %v; want dropped", ok, err)
+	}
+	regenerated := failed
+	regenerated.Generation = primitive.NewObjectID()
+	if ok, err := srv.UpdateIMDbRatingsLink(ctx, user.ID, regenerated); err != nil || ok {
+		t.Errorf("outcome for another generation: %v, %v; want dropped", ok, err)
 	}
 	relinked := failed
 	relinked.LinkedAt = now.Add(-time.Hour)

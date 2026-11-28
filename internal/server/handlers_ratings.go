@@ -14,6 +14,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/ratingsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/watchlist"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // Linking IMDb ratings follows the time plan of linking a list (see
@@ -26,7 +27,8 @@ const (
 	// and the scores, 4 requests for a few hundred ratings.
 	ratingsLinkFetchBudget = 8 * time.Second
 	// ratingsLinkPrepareTimeout bounds clearing what an earlier link left:
-	// the rows of another IMDb user, or the missing marks.
+	// the missing marks of the same IMDb user before the link is stored, or
+	// another IMDb user's rows after it is.
 	ratingsLinkPrepareTimeout = 3 * time.Second
 	// ratingsUnlinkDeleteTimeout bounds deleting the ratings after an unlink.
 	// The unlink holds the lockout (imdbLinkMinGap) while it deletes, so no
@@ -74,7 +76,7 @@ type IMDbRatingsLinkResult struct {
 
 // linkIMDbRatingsHandler godoc
 // @Summary Link public IMDb ratings
-// @Description Links the user's public IMDb ratings (by user ID, ur…, or a URL containing one) for the Rewatch shelf. The ratings are read now: the titles the user rated and their own score (1-10) and date for each. Films and series are stored, in a collection of their own (the watchlist is never touched); episodes, games and other kinds of title are counted as skipped. Titles are matched to TMDb, highest score first, within the time the request has; the daily sync matches the rest and keeps the ratings in step once a day from then on. A rating is removed only after two complete daily reads at least 12 hours apart no longer had it. IMDb does not permit public or commercial use of its data, so this is strictly opt-in and stores only the user's own scores and dates against IMDb title IDs; everything else comes from TMDb. A link request within 60 seconds of a read of the user's ratings (by an earlier request or by the daily sync) is refused with 429. Linking another IMDb user deletes the ratings stored for the previous one first.
+// @Description Links the user's public IMDb ratings (by user ID, ur…, or a URL containing one) for the Rewatch shelf. The ratings are read now: the titles the user rated and their own score (1-10) and date for each. Films and series are stored, in a collection of their own (the watchlist is never touched); episodes, games and other kinds of title are counted as skipped. Titles are matched to TMDb, highest score first, within the time the request has; the daily sync matches the rest and keeps the ratings in step once a day from then on. A rating is removed only after two complete daily reads at least 12 hours apart no longer had it. IMDb does not permit public or commercial use of its data, so this is strictly opt-in and stores only the user's own scores and dates against IMDb title IDs; everything else comes from TMDb. A link request within 60 seconds of a read of the user's ratings (by an earlier request or by the daily sync) is refused with 429. Linking another IMDb user replaces the ratings stored for the previous one: they stay in place until the new link is stored, and are deleted after.
 // @Tags Users
 // @Security BearerAuth
 // @Accept json
@@ -132,6 +134,15 @@ func (s *Server) linkIMDbRatingsHandler(c *gin.Context) {
 		jsonError(c, http.StatusTooManyRequests, msgRatingsLockedOut)
 		return
 	}
+	// The link as it is now, not as it was when the user was loaded: from
+	// the claim on, the lockout keeps any other request and the worker from
+	// changing it, so this is the link the new one replaces.
+	prev, err := s.db.GetIMDbRatingsLink(ctx, user.ID)
+	if err != nil {
+		log.Printf("imdb ratings link: reading the link failed: %v", err)
+		jsonError(c, http.StatusInternalServerError, "failed to link IMDb ratings")
+		return
+	}
 
 	syncer := ratingsync.New(s.db, s.imdbRatings, s.reconciler)
 	fetchCtx, cancelFetch := context.WithTimeout(ctx, ratingsLinkFetchBudget)
@@ -153,29 +164,43 @@ func (s *Server) linkIMDbRatingsHandler(c *gin.Context) {
 		return
 	}
 
-	// What an earlier link left goes before the new link is stored: the rows
-	// of another IMDb user, or, for the same one, every missing mark (both
-	// strikes against a row must come from reads for the link in force).
+	// Linking the same IMDb user again keeps the link's generation, and so
+	// its rows, and clears every missing mark first (both strikes against a
+	// row must come from reads for the link in force). Linking another IMDb
+	// user, or linking for the first time, starts a new generation: the new
+	// link starts with no rows, and the earlier link's rows are deleted only
+	// once it is stored. Until then they stay the shelf; if storing the link
+	// fails, the earlier link and its shelf are as they were.
 	at := start.UTC().Truncate(time.Millisecond)
 	link := models.IMDbRatingsLink{IMDbUserID: imdbUserID, LinkedAt: at}
-	prev := user.IMDbRatings
-	prepCtx, cancelPrep := context.WithTimeout(ctx, ratingsLinkPrepareTimeout)
-	if prev != nil && prev.IMDbUserID == imdbUserID {
-		link.LastSyncedAt = prev.LastSyncedAt
-		_, err = s.db.ClearIMDbRatingMissingMarks(prepCtx, user.ID)
+	replacing := prev == nil || prev.IMDbUserID != imdbUserID || prev.Generation.IsZero()
+	if replacing {
+		link.Generation = primitive.NewObjectID()
 	} else {
-		_, err = s.db.DeleteIMDbRatings(prepCtx, user.ID)
-	}
-	cancelPrep()
-	if err != nil {
-		log.Printf("imdb ratings link: clearing the previous link's rows failed: %v", err)
-		jsonError(c, http.StatusInternalServerError, "failed to link IMDb ratings")
-		return
+		link.Generation, link.LastSyncedAt = prev.Generation, prev.LastSyncedAt
+		prepCtx, cancelPrep := context.WithTimeout(ctx, ratingsLinkPrepareTimeout)
+		_, err = s.db.ClearIMDbRatingMissingMarks(prepCtx, user.ID, link.Generation)
+		cancelPrep()
+		if err != nil {
+			log.Printf("imdb ratings link: clearing the missing marks failed: %v", err)
+			jsonError(c, http.StatusInternalServerError, "failed to link IMDb ratings")
+			return
+		}
 	}
 	if err := s.db.LinkIMDbRatings(ctx, user.ID, link); err != nil {
 		log.Printf("imdb ratings link: storing the link failed: %v", err)
 		jsonError(c, http.StatusInternalServerError, "failed to link IMDb ratings")
 		return
+	}
+	if replacing {
+		// Under this request's lockout the new link stays in force while
+		// the delete runs. The rows it misses are never shown (they are not
+		// of the link's generation) and the daily sync deletes them.
+		prepCtx, cancelPrep := context.WithTimeout(ctx, ratingsLinkPrepareTimeout)
+		if _, err := s.db.DeleteStaleIMDbRatings(prepCtx, user.ID, link.Generation); err != nil {
+			log.Printf("imdb ratings link: deleting the previous link's rows failed: %v", err)
+		}
+		cancelPrep()
 	}
 
 	lookupBudget := s.resolveBudget

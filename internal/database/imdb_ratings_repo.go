@@ -20,16 +20,27 @@ import (
 // mark or remove carry their safety condition in the filter, like the IMDb
 // list sync's writes (watchlist_sync_repo.go).
 
+// generationValue is the value a filter matches a row's generation by: the
+// zero generation is an absent field, which a nil matches.
+func generationValue(gen primitive.ObjectID) any {
+	if gen.IsZero() {
+		return nil
+	}
+	return gen
+}
+
 // unmatchedTMDb matches a rating that is not linked to a TMDb title yet.
 var unmatchedTMDb = bson.A{
 	bson.M{"tmdb_id": nil}, // missing or null
 	bson.M{"tmdb_id": 0},
 }
 
-// ListIMDbRatings returns all of the user's stored ratings, by IMDb ID.
-func (s *service) ListIMDbRatings(ctx context.Context, userID primitive.ObjectID) ([]*models.IMDbRating, error) {
+// ListIMDbRatings returns the user's stored ratings of one link generation,
+// by IMDb ID. Rows of other generations are leftovers of an earlier link,
+// waiting to be deleted, and are never returned.
+func (s *service) ListIMDbRatings(ctx context.Context, userID, generation primitive.ObjectID) ([]*models.IMDbRating, error) {
 	coll := s.db.Database(databaseName).Collection(collRatings)
-	cursor, err := coll.Find(ctx, bson.M{"user_id": userID},
+	cursor, err := coll.Find(ctx, bson.M{"user_id": userID, "generation": generationValue(generation)},
 		options.Find().SetSort(bson.D{{Key: "imdb_id", Value: 1}}))
 	if err != nil {
 		return nil, err
@@ -42,8 +53,8 @@ func (s *service) ListIMDbRatings(ctx context.Context, userID primitive.ObjectID
 }
 
 // InsertIMDbRatings inserts new rows in one unordered batch and returns the
-// ones that were inserted. A row the unique index on (user_id, imdb_id)
-// refuses is one that is already stored: it is left out of the result and is
+// ones that were inserted. Each row carries its link generation. A row the
+// unique index on (user_id, generation, imdb_id) refuses is one that is already stored: it is left out of the result and is
 // not an error. Any other failure is returned with the rows that did go in.
 func (s *service) InsertIMDbRatings(ctx context.Context, rows []*models.IMDbRating) ([]*models.IMDbRating, error) {
 	if len(rows) == 0 {
@@ -175,13 +186,14 @@ func (s *service) ClearIMDbRatingMissing(ctx context.Context, userID, id primiti
 	return res.MatchedCount == 1, nil
 }
 
-// ClearIMDbRatingMissingMarks removes every mark from the user's rows and
-// reports how many had one. Linking clears them all, so both strikes against
-// a row always come from reads made for the link in force.
-func (s *service) ClearIMDbRatingMissingMarks(ctx context.Context, userID primitive.ObjectID) (int, error) {
+// ClearIMDbRatingMissingMarks removes every mark from the user's rows of a
+// generation and reports how many had one. Linking clears them all, so both
+// strikes against a row always come from reads made for the link in force.
+func (s *service) ClearIMDbRatingMissingMarks(ctx context.Context, userID, generation primitive.ObjectID) (int, error) {
 	coll := s.db.Database(databaseName).Collection(collRatings)
 	res, err := coll.UpdateMany(ctx, bson.M{
 		"user_id":       userID,
+		"generation":    generationValue(generation),
 		"missing_since": bson.M{"$ne": nil},
 	}, bson.M{"$unset": bson.M{"missing_since": ""}})
 	if err != nil {
@@ -211,6 +223,18 @@ func (s *service) DeleteMissingIMDbRating(ctx context.Context, userID, id primit
 func (s *service) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error) {
 	coll := s.db.Database(databaseName).Collection(collRatings)
 	res, err := coll.DeleteMany(ctx, bson.M{"user_id": userID})
+	if err != nil {
+		return 0, err
+	}
+	return int(res.DeletedCount), nil
+}
+
+// DeleteStaleIMDbRatings removes the user's rows of every generation but
+// keep: what earlier links left. Callers hold the user's lockout, so keep is
+// the link in force for as long as the delete runs.
+func (s *service) DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error) {
+	coll := s.db.Database(databaseName).Collection(collRatings)
+	res, err := coll.DeleteMany(ctx, bson.M{"user_id": userID, "generation": bson.M{"$ne": generationValue(keep)}})
 	if err != nil {
 		return 0, err
 	}

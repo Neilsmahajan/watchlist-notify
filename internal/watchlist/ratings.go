@@ -13,7 +13,7 @@ import (
 // RatingsStore is the persistence the Rewatch shelf needs: two queries,
 // whatever the number of ratings.
 type RatingsStore interface {
-	ListIMDbRatings(ctx context.Context, userID primitive.ObjectID) ([]*models.IMDbRating, error)
+	ListIMDbRatings(ctx context.Context, userID, generation primitive.ObjectID) ([]*models.IMDbRating, error)
 	GetTitles(ctx context.Context, keys []string, regions []string) (map[string]*models.Title, error)
 }
 
@@ -105,8 +105,13 @@ func (l *Lister) Ratings(ctx context.Context, store RatingsStore, user *models.U
 	region := user.RegionOr(l.defaultRegion)
 	view := &RatedView{Region: region, Facets: RatedFacets{Services: map[string]int{}}}
 
+	if user.IMDbRatings == nil {
+		return view, nil
+	}
 	dbStart := time.Now()
-	rows, err := store.ListIMDbRatings(ctx, user.ID)
+	// Only the rows of the link in force: an earlier link's rows that are
+	// not deleted yet never surface.
+	rows, err := store.ListIMDbRatings(ctx, user.ID, user.IMDbRatings.Generation)
 	if err != nil {
 		return nil, err
 	}
