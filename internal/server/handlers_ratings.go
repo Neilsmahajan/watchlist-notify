@@ -192,12 +192,14 @@ func (s *Server) linkIMDbRatingsHandler(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "failed to link IMDb ratings")
 		return
 	}
-	if replacing {
-		// Under this request's lockout the new link stays in force while
-		// the delete runs. The rows it misses are never shown (they are not
-		// of the link's generation) and the daily sync deletes them.
+	if replacing && prev != nil {
+		// The delete names the replaced link's generation, so even if it
+		// reaches the database late, after this lockout and another relink,
+		// it cannot take a newer link's rows. The rows it misses are never
+		// shown (they are not of the link's generation) and the daily sync
+		// deletes them.
 		prepCtx, cancelPrep := context.WithTimeout(ctx, ratingsLinkPrepareTimeout)
-		if _, err := s.db.DeleteStaleIMDbRatings(prepCtx, user.ID, link.Generation); err != nil {
+		if _, err := s.db.DeleteIMDbRatingGenerations(prepCtx, user.ID, []primitive.ObjectID{prev.Generation}); err != nil {
 			log.Printf("imdb ratings link: deleting the previous link's rows failed: %v", err)
 		}
 		cancelPrep()
@@ -288,9 +290,19 @@ func (s *Server) unlinkIMDbRatingsHandler(c *gin.Context) {
 	// client that hangs up must not stop the opt-out halfway). If this fails
 	// the request is repeated: an unlinked user's rows are never shown, and
 	// the next unlink deletes them.
+	//
+	// The delete names the generations listed here, within the lockout,
+	// rather than every row of the user: a Go deadline does not stop a
+	// delete the database already has, and one that ran after the lockout
+	// and a relink would otherwise take the new link's rows. The new link's
+	// generation is never among those listed.
 	delCtx, cancelDel := context.WithTimeout(context.WithoutCancel(ctx), min(ratingsUnlinkDeleteTimeout, imdbLinkMinGap-time.Since(start)))
 	defer cancelDel()
-	if _, err := s.db.DeleteIMDbRatings(delCtx, user.ID); err != nil {
+	gens, err := s.db.ListIMDbRatingGenerations(delCtx, user.ID)
+	if err == nil {
+		_, err = s.db.DeleteIMDbRatingGenerations(delCtx, user.ID, gens)
+	}
+	if err != nil {
 		log.Printf("imdb ratings unlink: deleting the ratings failed: %v", err)
 		jsonError(c, http.StatusInternalServerError, "unlinked, but the stored ratings could not be deleted; try again")
 		return

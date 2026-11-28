@@ -218,23 +218,49 @@ func (s *service) DeleteMissingIMDbRating(ctx context.Context, userID, id primit
 	return res.DeletedCount == 1, nil
 }
 
-// DeleteIMDbRatings removes every stored rating of the user and reports how
-// many there were. It is the opt-out: the unlink calls it.
-func (s *service) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error) {
+// ListIMDbRatingGenerations returns the link generations the user has rows
+// of, the zero generation standing for rows without one.
+func (s *service) ListIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID) ([]primitive.ObjectID, error) {
 	coll := s.db.Database(databaseName).Collection(collRatings)
-	res, err := coll.DeleteMany(ctx, bson.M{"user_id": userID})
+	cursor, err := coll.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"user_id": userID}}},
+		{{Key: "$group", Value: bson.M{"_id": "$generation"}}}, // null when absent
+		{{Key: "$sort", Value: bson.M{"_id": 1}}},
+	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return int(res.DeletedCount), nil
+	var rows []struct {
+		ID *primitive.ObjectID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &rows); err != nil {
+		return nil, err
+	}
+	gens := make([]primitive.ObjectID, len(rows))
+	for i, row := range rows {
+		if row.ID != nil {
+			gens[i] = *row.ID
+		}
+	}
+	return gens, nil
 }
 
-// DeleteStaleIMDbRatings removes the user's rows of every generation but
-// keep: what earlier links left. Callers hold the user's lockout, so keep is
-// the link in force for as long as the delete runs.
-func (s *service) DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error) {
+// DeleteIMDbRatingGenerations removes the user's rows of exactly these
+// generations and reports how many there were. The zero generation matches
+// rows without one. Callers name the generations they mean to remove,
+// never "all" or "all but": a Go deadline does not stop a delete the server
+// already has, so one that runs late, after a relink, must not match the new
+// link's rows.
+func (s *service) DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error) {
+	if len(generations) == 0 {
+		return 0, nil
+	}
+	in := make(bson.A, len(generations))
+	for i, gen := range generations {
+		in[i] = generationValue(gen) // nil matches an absent field
+	}
 	coll := s.db.Database(databaseName).Collection(collRatings)
-	res, err := coll.DeleteMany(ctx, bson.M{"user_id": userID, "generation": bson.M{"$ne": generationValue(keep)}})
+	res, err := coll.DeleteMany(ctx, bson.M{"user_id": userID, "generation": bson.M{"$in": in}})
 	if err != nil {
 		return 0, err
 	}

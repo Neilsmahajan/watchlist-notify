@@ -38,7 +38,8 @@ type Store interface {
 	MarkIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID, since time.Time) (bool, error)
 	ClearIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID) (bool, error)
 	DeleteMissingIMDbRating(ctx context.Context, userID, id primitive.ObjectID, missingSince time.Time) (bool, error)
-	DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error)
+	ListIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID) ([]primitive.ObjectID, error)
+	DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error)
 }
 
 // Reader is the part of the IMDb client that reads ratings.
@@ -245,12 +246,24 @@ func (s *Syncer) Sync(ctx context.Context, req Request) Result {
 	gen := req.Link.Generation
 	// Rows of earlier generations are never read or shown; a link request
 	// deletes them once its new link is stored, and if that failed the
-	// daily sync does, under its claim, which keeps the link as it is. A
-	// failure here stops nothing: they wait for the next day.
+	// daily sync does, under its claim, which keeps the link as it is. The
+	// delete names the generations it read under the claim: if it reaches
+	// the database late, after the claim and a relink, a newer generation is
+	// not among them. A failure here stops nothing: they wait for the next
+	// day.
 	if req.Mode == ModeSync && !req.DryRun {
 		_, _ = leased(func(ctx context.Context) error {
-			var err error
-			res.StaleRemoved, err = s.store.DeleteStaleIMDbRatings(ctx, req.UserID, gen)
+			gens, err := s.store.ListIMDbRatingGenerations(ctx, req.UserID)
+			if err != nil {
+				return err
+			}
+			var stale []primitive.ObjectID
+			for _, g := range gens {
+				if g != gen {
+					stale = append(stale, g)
+				}
+			}
+			res.StaleRemoved, err = s.store.DeleteIMDbRatingGenerations(ctx, req.UserID, stale)
 			return err
 		})
 	}

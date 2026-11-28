@@ -353,22 +353,35 @@ func (s *Store) DeleteMissingIMDbRating(ctx context.Context, userID, id primitiv
 	return false, nil
 }
 
-func (s *Store) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error) {
-	unlock, err := s.begin(ctx, "DeleteIMDbRatings")
+func (s *Store) ListIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID) ([]primitive.ObjectID, error) {
+	unlock, err := s.begin(ctx, "ListIMDbRatingGenerations")
 	defer unlock()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return s.deleteRatings(func(r *models.IMDbRating) bool { return r.UserID == userID }), nil
+	seen := map[primitive.ObjectID]bool{}
+	var gens []primitive.ObjectID
+	for _, r := range s.ratings {
+		if r.UserID == userID && !seen[r.Generation] {
+			seen[r.Generation] = true
+			gens = append(gens, r.Generation)
+		}
+	}
+	sort.Slice(gens, func(i, j int) bool { return gens[i].Hex() < gens[j].Hex() })
+	return gens, nil
 }
 
-func (s *Store) DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error) {
-	unlock, err := s.begin(ctx, "DeleteStaleIMDbRatings")
+func (s *Store) DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error) {
+	unlock, err := s.begin(ctx, "DeleteIMDbRatingGenerations")
 	defer unlock()
 	if err != nil {
 		return 0, err
 	}
-	return s.deleteRatings(func(r *models.IMDbRating) bool { return r.UserID == userID && r.Generation != keep }), nil
+	named := map[primitive.ObjectID]bool{}
+	for _, gen := range generations {
+		named[gen] = true
+	}
+	return s.deleteRatings(func(r *models.IMDbRating) bool { return r.UserID == userID && named[r.Generation] }), nil
 }
 
 func (s *Store) deleteRatings(match func(*models.IMDbRating) bool) int {

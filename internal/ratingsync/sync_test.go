@@ -418,6 +418,56 @@ func TestSyncKeepsToItsGenerationAndDeletesEarlierOnes(t *testing.T) {
 	}
 }
 
+// lateDeleteStore runs a hook when a delete of rows is under way, before the
+// database carries it out.
+type lateDeleteStore struct {
+	*storetest.Store
+	beforeDelete func()
+}
+
+func (s *lateDeleteStore) DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error) {
+	if hook := s.beforeDelete; hook != nil {
+		s.beforeDelete = nil
+		hook()
+	}
+	return s.Store.DeleteIMDbRatingGenerations(ctx, userID, generations)
+}
+
+// The daily sync's cleanup names the generations it read under its claim. If
+// the delete is carried out late, after a newer link wrote rows, those rows
+// stay.
+func TestSyncDeletesOnlyTheEarlierGenerationsItRead(t *testing.T) {
+	f := newFixture(t, standardRead())
+	f.link.Generation = primitive.NewObjectID()
+	if err := f.store.LinkIMDbRatings(context.Background(), f.user.ID, f.link); err != nil {
+		t.Fatal(err)
+	}
+	f.store.AddRating(&models.IMDbRating{UserID: f.user.ID, Generation: primitive.NewObjectID(), IMDbID: "tt0000001", MediaType: models.MediaTypeMovie, Score: 2})
+	f.store.AddRating(&models.IMDbRating{UserID: f.user.ID, IMDbID: "tt0000099", MediaType: models.MediaTypeMovie, Score: 3})
+	newer := primitive.NewObjectID()
+	store := &lateDeleteStore{Store: f.store, beforeDelete: func() {
+		f.store.AddRating(&models.IMDbRating{UserID: f.user.ID, Generation: newer, IMDbID: "tt0000005", MediaType: models.MediaTypeMovie, Score: 6})
+	}}
+	f.syncer = New(store, f.reader, f.resolver, WithClock(f.clock.now))
+
+	res := f.run(ModeSync, now)
+
+	if res.StaleRemoved != 2 {
+		t.Errorf("stale removed = %d, want 2: the earlier generation and the rows without one", res.StaleRemoved)
+	}
+	var kept int
+	for _, r := range f.store.Ratings(f.user.ID) {
+		if r.Generation == newer {
+			kept++
+		} else if r.Generation != f.link.Generation {
+			t.Errorf("row %s of generation %s was not deleted", r.IMDbID, r.Generation.Hex())
+		}
+	}
+	if kept != 1 {
+		t.Errorf("%d rows of the newer generation kept, want 1", kept)
+	}
+}
+
 func TestSyncStopsWhenTheLeaseIsOver(t *testing.T) {
 	f := newFixture(t, standardRead())
 	f.clock.set(now.Add(Lease))

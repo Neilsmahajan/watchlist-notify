@@ -384,7 +384,7 @@ func TestLinkIMDbRatingsOfAnotherUserHidesRowsItCouldNotDelete(t *testing.T) {
 	h.json(h.linkRatings(testRater), http.StatusOK)
 	first := h.storedLink().Generation
 	h.rewindRatings(time.Hour)
-	h.store.Fail["DeleteStaleIMDbRatings"] = errors.New("mongo: connection reset")
+	h.store.Fail["DeleteIMDbRatingGenerations"] = errors.New("mongo: connection reset")
 
 	body := h.json(h.linkRatings(otherRater), http.StatusOK)
 
@@ -398,7 +398,7 @@ func TestLinkIMDbRatingsOfAnotherUserHidesRowsItCouldNotDelete(t *testing.T) {
 	if n := len(h.store.Ratings(h.user.ID)); n != 3 {
 		t.Errorf("%d rows stored, want 3: the new one beside the two left behind", n)
 	}
-	delete(h.store.Fail, "DeleteStaleIMDbRatings")
+	delete(h.store.Fail, "DeleteIMDbRatingGenerations")
 	list := h.json(h.request(http.MethodGet, "/api/ratings", ""), http.StatusOK)
 	items := list["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["score"] != 7.0 {
@@ -466,17 +466,20 @@ func TestUnlinkIMDbRatingsDeletesTheRatings(t *testing.T) {
 	h.json(h.linkRatings(testRater), http.StatusOK)
 }
 
-// deletingStore runs a hook while an unlink deletes the ratings.
+// deletingStore runs a hook when a delete of rows is under way, before the
+// database carries it out: a delete that is slow, or that reaches the
+// database late.
 type deletingStore struct {
 	*storetest.Store
 	duringDelete func()
 }
 
-func (s *deletingStore) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error) {
-	if s.duringDelete != nil {
-		s.duringDelete()
+func (s *deletingStore) DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error) {
+	if hook := s.duringDelete; hook != nil {
+		s.duringDelete = nil
+		hook()
 	}
-	return s.Store.DeleteIMDbRatings(ctx, userID)
+	return s.Store.DeleteIMDbRatingGenerations(ctx, userID, generations)
 }
 
 // A link request that arrives while an unlink deletes the ratings is refused:
@@ -508,6 +511,65 @@ func TestUnlinkIMDbRatingsRefusesALinkWhileItDeletes(t *testing.T) {
 	}
 }
 
+// A Go deadline does not stop a delete the database already has. If the
+// unlink's delete is carried out late, after its lockout is over and the
+// user linked again, it takes only what was there before: never the new
+// link's rows.
+func TestUnlinkIMDbRatingsDeletingLateLeavesARelinksRatings(t *testing.T) {
+	h := newRatingsHarness(t)
+	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9})
+	h.reader.put(otherRater, fakeRating{ttID(605), "movie", 7})
+	h.json(h.linkRatings(testRater), http.StatusOK)
+	h.rewindRatings(time.Hour)
+	h.server.db = &deletingStore{Store: h.store, duringDelete: func() {
+		h.rewindRatings(time.Minute) // the unlink's lockout is over
+		h.json(h.linkRatings(otherRater), http.StatusOK)
+	}}
+
+	if rec := h.request(http.MethodDelete, "/api/me/imdb/ratings", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink: status = %d, want 204; body: %s", rec.Code, rec.Body)
+	}
+
+	if link := h.storedLink(); link == nil || link.IMDbUserID != otherRater {
+		t.Fatalf("link = %+v; want the relink to %s", link, otherRater)
+	}
+	rows := h.rows()
+	if len(rows) != 1 || rows[ttID(605)] == nil {
+		t.Errorf("rows = %v; want only the relink's %s", rows, ttID(605))
+	}
+}
+
+// Likewise the cleanup after replacing a link names the replaced link's
+// generation: carried out late, after yet another link, it leaves that
+// newer link's rows.
+func TestLinkIMDbRatingsCleaningUpLateLeavesANewerLinksRatings(t *testing.T) {
+	const thirdRater = "ur11223344"
+	h := newRatingsHarness(t)
+	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9})
+	h.reader.put(otherRater, fakeRating{ttID(605), "movie", 7})
+	h.reader.put(thirdRater, fakeRating{ttID(607), "movie", 6})
+	h.json(h.linkRatings(testRater), http.StatusOK)
+	h.rewindRatings(time.Hour)
+	h.server.db = &deletingStore{Store: h.store, duringDelete: func() {
+		h.rewindRatings(time.Minute) // the replacing link's lockout is over
+		h.json(h.linkRatings(thirdRater), http.StatusOK)
+	}}
+
+	h.linkRatings(otherRater) // its own rows lose to the newer link either way
+
+	if link := h.storedLink(); link == nil || link.IMDbUserID != thirdRater {
+		t.Fatalf("link = %+v; want the newest link, to %s", link, thirdRater)
+	}
+	rows := h.rows()
+	if len(rows) != 1 || rows[ttID(607)] == nil {
+		t.Errorf("rows = %v; want only the newest link's %s", rows, ttID(607))
+	}
+	list := h.json(h.request(http.MethodGet, "/api/ratings", ""), http.StatusOK)
+	if items := list["items"].([]any); len(items) != 1 || items[0].(map[string]any)["imdb_id"] != ttID(607) {
+		t.Errorf("shelf = %v; want the newest link's", items)
+	}
+}
+
 func TestUnlinkIMDbRatingsDeletesWellWithinItsLockout(t *testing.T) {
 	if ratingsUnlinkDeleteTimeout >= imdbLinkMinGap/2 {
 		t.Errorf("the unlink's delete may take %v of a %v lockout", ratingsUnlinkDeleteTimeout, imdbLinkMinGap)
@@ -535,7 +597,7 @@ func TestUnlinkIMDbRatingsThatCannotDeleteTheRowsCanBeRepeated(t *testing.T) {
 	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9})
 	h.json(h.linkRatings(testRater), http.StatusOK)
 	h.rewindRatings(time.Hour)
-	h.store.Fail["DeleteIMDbRatings"] = errors.New("mongo: connection reset")
+	h.store.Fail["DeleteIMDbRatingGenerations"] = errors.New("mongo: connection reset")
 
 	h.json(h.request(http.MethodDelete, "/api/me/imdb/ratings", ""), http.StatusInternalServerError)
 
@@ -548,7 +610,7 @@ func TestUnlinkIMDbRatingsThatCannotDeleteTheRowsCanBeRepeated(t *testing.T) {
 		t.Errorf("GET /api/ratings listed %d rows of an unlinked user", len(items))
 	}
 
-	delete(h.store.Fail, "DeleteIMDbRatings")
+	delete(h.store.Fail, "DeleteIMDbRatingGenerations")
 	h.rewindRatings(time.Minute) // past the failed unlink's lockout
 	if rec := h.request(http.MethodDelete, "/api/me/imdb/ratings", ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("retry: status = %d, want 204", rec.Code)

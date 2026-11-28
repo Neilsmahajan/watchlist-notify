@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -221,9 +222,13 @@ func TestIMDbRatingRows(t *testing.T) {
 		}
 	}
 
-	// The opt-out: every row of the user goes, nobody else's.
-	if n, err := srv.DeleteIMDbRatings(ctx, alice); err != nil || n != 3 {
-		t.Errorf("DeleteIMDbRatings: %d, %v; want 3", n, err)
+	// The opt-out: every generation of the user's rows goes, nobody else's.
+	gens, err := srv.ListIMDbRatingGenerations(ctx, alice)
+	if err != nil || len(gens) != 1 || !gens[0].IsZero() {
+		t.Fatalf("ListIMDbRatingGenerations = %v, %v; want only the zero generation", gens, err)
+	}
+	if n, err := srv.DeleteIMDbRatingGenerations(ctx, alice, gens); err != nil || n != 3 {
+		t.Errorf("DeleteIMDbRatingGenerations: %d, %v; want 3", n, err)
 	}
 	if rows := mustListRatings(t, srv, alice); len(rows) != 0 {
 		t.Errorf("rows left after the opt-out: %v", rows)
@@ -231,8 +236,11 @@ func TestIMDbRatingRows(t *testing.T) {
 	if rows := mustListRatings(t, srv, bob); len(rows) != 1 {
 		t.Errorf("another user's rows after the opt-out: %v", rows)
 	}
-	if n, err := srv.DeleteIMDbRatings(ctx, alice); err != nil || n != 0 {
-		t.Errorf("second opt-out: %d, %v", n, err)
+	if gens, err := srv.ListIMDbRatingGenerations(ctx, alice); err != nil || len(gens) != 0 {
+		t.Errorf("generations after the opt-out: %v, %v; want none", gens, err)
+	}
+	if n, err := srv.DeleteIMDbRatingGenerations(ctx, alice, nil); err != nil || n != 0 {
+		t.Errorf("deleting no generation: %d, %v", n, err)
 	}
 }
 
@@ -285,10 +293,24 @@ func TestIMDbRatingGenerations(t *testing.T) {
 		t.Error("clearing generation B's marks cleared generation A's")
 	}
 
-	// Replacing: every row of the user but generation B's goes, nobody
-	// else's.
-	if n, err := srv.DeleteStaleIMDbRatings(ctx, alice, genB); err != nil || n != 3 {
-		t.Errorf("DeleteStaleIMDbRatings(genB): %d, %v; want 3", n, err)
+	// The generations are listed, the zero one standing for rows without.
+	gens, err := srv.ListIMDbRatingGenerations(ctx, alice)
+	if err != nil || len(gens) != 3 {
+		t.Fatalf("ListIMDbRatingGenerations = %v, %v; want zero, A and B", gens, err)
+	}
+	for _, want := range []primitive.ObjectID{primitive.NilObjectID, genA, genB} {
+		if !slices.Contains(gens, want) {
+			t.Errorf("generations %v lack %s", gens, want.Hex())
+		}
+	}
+
+	// Deleting names generations: only those go, nobody else's. A
+	// generation the user has no rows of deletes nothing.
+	if n, err := srv.DeleteIMDbRatingGenerations(ctx, alice, []primitive.ObjectID{primitive.NewObjectID()}); err != nil || n != 0 {
+		t.Errorf("DeleteIMDbRatingGenerations(unknown): %d, %v; want 0", n, err)
+	}
+	if n, err := srv.DeleteIMDbRatingGenerations(ctx, alice, []primitive.ObjectID{primitive.NilObjectID, genA}); err != nil || n != 3 {
+		t.Errorf("DeleteIMDbRatingGenerations(zero, A): %d, %v; want 3", n, err)
 	}
 	if rows := mustListGeneration(t, srv, alice, genB); len(rows) != 1 {
 		t.Errorf("generation B after the cleanup: %v", rows)
@@ -302,11 +324,10 @@ func TestIMDbRatingGenerations(t *testing.T) {
 	if rows := mustListGeneration(t, srv, bob, genA); len(rows) != 1 {
 		t.Errorf("another user's rows after the cleanup: %v", rows)
 	}
-	// Keeping the zero generation deletes every row that has one.
-	if n, err := srv.DeleteStaleIMDbRatings(ctx, alice, primitive.NilObjectID); err != nil || n != 1 {
-		t.Errorf("DeleteStaleIMDbRatings(zero): %d, %v; want 1", n, err)
+	if n, err := srv.DeleteIMDbRatingGenerations(ctx, alice, []primitive.ObjectID{genB}); err != nil || n != 1 {
+		t.Errorf("DeleteIMDbRatingGenerations(B): %d, %v; want 1", n, err)
 	}
-	if _, err := srv.DeleteIMDbRatings(ctx, bob); err != nil {
+	if _, err := srv.DeleteIMDbRatingGenerations(ctx, bob, []primitive.ObjectID{genA}); err != nil {
 		t.Fatal(err)
 	}
 }

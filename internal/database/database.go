@@ -57,8 +57,8 @@ type Service interface {
 	ClearIMDbRatingMissing(ctx context.Context, userID, id primitive.ObjectID) (bool, error)
 	ClearIMDbRatingMissingMarks(ctx context.Context, userID, generation primitive.ObjectID) (int, error)
 	DeleteMissingIMDbRating(ctx context.Context, userID, id primitive.ObjectID, missingSince time.Time) (bool, error)
-	DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error)
-	DeleteStaleIMDbRatings(ctx context.Context, userID, keep primitive.ObjectID) (int, error)
+	ListIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID) ([]primitive.ObjectID, error)
+	DeleteIMDbRatingGenerations(ctx context.Context, userID primitive.ObjectID, generations []primitive.ObjectID) (int, error)
 	DistinctRatedTitles(ctx context.Context) ([]models.TitleRef, error)
 
 	CreateWatchlistItem(ctx context.Context, item *models.WatchlistItem) error

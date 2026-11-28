@@ -648,8 +648,9 @@ Succeeds when nothing is linked.
   longer linked are never listed.
 
 An unlink holds the same 60-second lockout as a read: while it deletes the
-ratings, linking them again is refused with `429`, so a new link's ratings
-can never be deleted by the unlink before it.
+ratings, linking them again is refused with `429`. The delete names the
+ratings stored when it started, so a new link's ratings can never be deleted
+by the unlink before it, even if that delete is slow to complete.
 
 #### Update User Preferences
 
