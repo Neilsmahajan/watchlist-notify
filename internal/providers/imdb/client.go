@@ -1,28 +1,34 @@
-// Package imdb reads a public IMDb list: a user's Watchlist or a list they
-// made. It is the only code in this service that talks to IMDb.
+// Package imdb reads two things from IMDb for a user who asked for it: a
+// public IMDb list (their Watchlist or a list they made), and their own
+// public ratings. It is the only code in this service that talks to IMDb.
 //
 // # Terms of use
 //
-// IMDb has no public API for lists. This client calls the GraphQL endpoint
-// IMDb's own website uses, which answers without a login, and every response
-// from it carries this notice: "Public, commercial, and/or non-private use of
-// the IMDb data provided by this API is not allowed." The rest of the service
-// is built around taking that seriously:
+// IMDb has no public API for lists or ratings. This client calls the GraphQL
+// endpoint IMDb's own website uses, which answers without a login, and every
+// response from it carries this notice: "Public, commercial, and/or
+// non-private use of the IMDb data provided by this API is not allowed." The
+// rest of the service is built around taking that seriously:
 //
-//   - It is opt-in. A list is fetched only for a user who linked it, and that
-//     user chose to make the list public.
-//   - Only IMDb title IDs are kept. Titles, years, posters and everything
-//     else shown to users come from TMDb. Entry.Title and Entry.TypeID exist
-//     for logs and are never stored.
-//   - One fetch per linked user per day, from the worker; linking a list is
-//     that day's fetch. There is no "sync now" and no fan-out.
-//   - One request at a time. Pages of a list are read one after another, and
-//     the worker syncs users one after another.
+//   - It is opt-in. A list is fetched only for a user who linked it, and
+//     ratings only for a user who linked their own IMDb user ID; that user
+//     chose to make the list, or their ratings, public.
+//   - Only the user's own data is kept: IMDb title IDs, and for ratings the
+//     score the user gave and the date they gave it. Nothing IMDb says about
+//     a title is stored, not its community rating either. Titles, years,
+//     posters, ratings and everything else shown to users come from TMDb.
+//     Entry.Title and Entry.TypeID exist for logs and filtering and are never
+//     stored.
+//   - One fetch per linked user per day, from the worker; linking is that
+//     day's fetch. There is no "sync now" and no fan-out.
+//   - One request at a time. Pages are read one after another, and the worker
+//     syncs users one after another.
 //
 // Because the endpoint is undocumented it can change or disappear without
-// notice. The client therefore distrusts what it reads: FetchList reports a
-// list as Complete only when every page arrived and the count adds up, and
-// the sync removes nothing on the strength of a fetch that is not Complete.
+// notice. The client therefore distrusts what it reads: FetchList and
+// FetchRatedTitles report a list as Complete only when every page arrived and
+// the count adds up, and the syncs remove nothing on the strength of a fetch
+// that is not Complete.
 package imdb
 
 import (
@@ -220,6 +226,12 @@ type source struct {
 	query    string
 	variable string // name of the query variable that takes the ID
 	root     string // field under "data" that holds the list
+	// flat says the page (total, pageInfo, edges) is the root field itself,
+	// as in a search, rather than its "items" field, as on a list.
+	flat bool
+	// maxTotal, when positive, refuses a list IMDb says is longer, after the
+	// first page and before reading any more of it.
+	maxTotal int
 }
 
 func sourceFor(sourceID string) source {
@@ -237,12 +249,16 @@ func sourceFor(sourceID string) source {
 // Complete false: they are real and may be added to a watchlist, but nothing
 // may be concluded from what is not among them.
 func (c *Client) FetchList(ctx context.Context, sourceID string) (List, error) {
-	list := List{SourceID: sourceID}
 	if !sourceIDPattern.MatchString(sourceID) {
-		return list, ErrInvalidSource
+		return List{SourceID: sourceID}, ErrInvalidSource
 	}
-	src := sourceFor(sourceID)
+	return c.fetchAll(ctx, sourceFor(sourceID), sourceID)
+}
 
+// fetchAll reads every page of a list or search and decides whether what it
+// read is the whole of it (see List.Complete).
+func (c *Client) fetchAll(ctx context.Context, src source, sourceID string) (List, error) {
+	list := List{SourceID: sourceID}
 	var (
 		cursor       string
 		unreadable   int
@@ -264,6 +280,9 @@ func (c *Client) FetchList(ctx context.Context, sourceID string) (List, error) {
 			totalChanged = true
 		}
 		list.Total = items.Total
+		if src.maxTotal > 0 && items.Total > src.maxTotal {
+			return list, ErrTooLarge
+		}
 
 		for _, edge := range items.Edges {
 			node := edge.Node.entry()
@@ -308,9 +327,11 @@ type graphQLRequest struct {
 	Variables map[string]any `json:"variables"`
 }
 
+// graphQLResponse is the envelope of every answer. Data is kept raw: each
+// caller decodes the field it asked for.
 type graphQLResponse struct {
-	Data   map[string]*listData `json:"data"`
-	Errors []graphQLError       `json:"errors"`
+	Data   map[string]json.RawMessage `json:"data"`
+	Errors []graphQLError             `json:"errors"`
 }
 
 type graphQLError struct {
@@ -336,17 +357,23 @@ type listItems struct {
 	} `json:"edges"`
 }
 
-// listNode holds an entry under whichever name the query used.
+// listNode holds an entry under whichever name the query used: "item" on a
+// Watchlist, "listItem" on a list, "title" in a search.
 type listNode struct {
 	Item     *titleNode `json:"item"`
 	ListItem *titleNode `json:"listItem"`
+	Title    *titleNode `json:"title"`
 }
 
 func (n listNode) entry() *titleNode {
-	if n.Item != nil {
+	switch {
+	case n.Item != nil:
 		return n.Item
+	case n.ListItem != nil:
+		return n.ListItem
+	default:
+		return n.Title
 	}
-	return n.ListItem
 }
 
 type titleNode struct {
@@ -361,10 +388,7 @@ type titleNode struct {
 	} `json:"titleType"`
 }
 
-// fetchPage requests one page, retrying what is worth retrying: network
-// errors, rate limiting, server errors and GraphQL errors IMDb marks as
-// retryable. Attempts are bounded and spaced out; this client would rather
-// give up until tomorrow than lean on IMDb.
+// fetchPage requests one page of a list or search.
 func (c *Client) fetchPage(ctx context.Context, src source, sourceID, cursor string) (*listItems, error) {
 	variables := map[string]any{src.variable: sourceID, "after": nil}
 	if cursor != "" {
@@ -374,16 +398,69 @@ func (c *Client) fetchPage(ctx context.Context, src source, sourceID, cursor str
 	if err != nil {
 		return nil, fmt.Errorf("imdb: encode request: %w", err)
 	}
+	var items *listItems
+	err = c.post(ctx, body, func(decoded graphQLResponse) error {
+		var err error
+		items, err = pageOf(src, decoded)
+		return err
+	})
+	return items, err
+}
 
+// pageOf takes one page out of a response.
+func pageOf(src source, decoded graphQLResponse) (*listItems, error) {
+	var items *listItems
+	if raw := decoded.Data[src.root]; len(raw) > 0 {
+		if src.flat {
+			if err := json.Unmarshal(raw, &items); err != nil {
+				return nil, &decodeError{err}
+			}
+		} else {
+			var list *listData
+			if err := json.Unmarshal(raw, &list); err != nil {
+				return nil, &decodeError{err}
+			}
+			if list != nil {
+				items = list.Items
+			}
+		}
+	}
+	if items == nil {
+		// No list. A client-side error ("not found", "bad input", "not
+		// allowed"), or no explanation at all, means the list does not exist
+		// for us. Anything else is IMDb failing, which must not be reported
+		// to the user as "make your list public".
+		if len(decoded.Errors) == 0 || hasClientError(decoded.Errors) {
+			return nil, ErrNotFound
+		}
+		return nil, graphQLFailure(decoded.Errors)
+	}
+	if len(decoded.Errors) > 0 {
+		// Data and errors together: some field could not be resolved. The
+		// page cannot be trusted to be whole, so it is not used.
+		return nil, graphQLFailure(decoded.Errors)
+	}
+	return items, nil
+}
+
+// post sends one request, retrying what is worth retrying: network errors,
+// rate limiting, server errors and GraphQL errors IMDb marks as retryable.
+// parse turns a decoded 2xx response into the caller's result; an error it
+// returns is retried by the same rules. Attempts are bounded and spaced out;
+// this client would rather give up until tomorrow than lean on IMDb.
+func (c *Client) post(ctx context.Context, body []byte, parse func(graphQLResponse) error) error {
 	var lastErr error
 	for attempt := 1; attempt <= c.maxAttempts; attempt++ {
-		items, err := c.fetchPageOnce(ctx, src, body)
+		decoded, err := c.postOnce(ctx, body)
 		if err == nil {
-			return items, nil
+			err = parse(decoded)
+		}
+		if err == nil {
+			return nil
 		}
 		lastErr = err
 		if ctx.Err() != nil || attempt == c.maxAttempts || !retryable(err) {
-			return nil, err
+			return err
 		}
 		wait := time.Duration(attempt) * time.Second
 		var apiErr *APIError
@@ -394,14 +471,14 @@ func (c *Client) fetchPage(ctx context.Context, src source, sourceID, cursor str
 			wait = maxRetryWait
 		}
 		if err := c.sleep(ctx, wait); err != nil {
-			return nil, lastErr
+			return lastErr
 		}
 	}
-	return nil, lastErr
+	return lastErr
 }
 
 func retryable(err error) bool {
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrScoreQueryOutdated) {
 		return false
 	}
 	var apiErr *APIError
@@ -418,10 +495,12 @@ type decodeError struct{ err error }
 func (e *decodeError) Error() string { return "imdb: decode response: " + e.err.Error() }
 func (e *decodeError) Unwrap() error { return e.err }
 
-func (c *Client) fetchPageOnce(ctx context.Context, src source, body []byte) (*listItems, error) {
+// postOnce makes one request and decodes the envelope of the answer.
+func (c *Client) postOnce(ctx context.Context, body []byte) (graphQLResponse, error) {
+	var decoded graphQLResponse
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("imdb: build request: %w", err)
+		return decoded, fmt.Errorf("imdb: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -435,7 +514,7 @@ func (c *Client) fetchPageOnce(ctx context.Context, src source, body []byte) (*l
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return nil, fmt.Errorf("imdb: request failed: %w", err)
+		return decoded, fmt.Errorf("imdb: request failed: %w", err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -443,35 +522,16 @@ func (c *Client) fetchPageOnce(ctx context.Context, src source, body []byte) (*l
 	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &APIError{
+		return decoded, &APIError{
 			StatusCode: resp.StatusCode,
 			retryable:  resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500,
 			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
 		}
 	}
-
-	var decoded graphQLResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&decoded); err != nil {
-		return nil, &decodeError{err}
+		return graphQLResponse{}, &decodeError{err}
 	}
-
-	list := decoded.Data[src.root]
-	if list == nil || list.Items == nil {
-		// No list. A client-side error ("not found", "bad input", "not
-		// allowed"), or no explanation at all, means the list does not exist
-		// for us. Anything else is IMDb failing, which must not be reported
-		// to the user as "make your list public".
-		if len(decoded.Errors) == 0 || hasClientError(decoded.Errors) {
-			return nil, ErrNotFound
-		}
-		return nil, graphQLFailure(decoded.Errors)
-	}
-	if len(decoded.Errors) > 0 {
-		// Data and errors together: some field could not be resolved. The
-		// page cannot be trusted to be whole, so it is not used.
-		return nil, graphQLFailure(decoded.Errors)
-	}
-	return list.Items, nil
+	return decoded, nil
 }
 
 func hasClientError(errs []graphQLError) bool {
