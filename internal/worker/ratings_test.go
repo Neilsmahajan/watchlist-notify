@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -294,6 +295,87 @@ func TestRefreshTaskAlsoRefreshesRatedTitles(t *testing.T) {
 	store.Fail["DistinctRatedTitles"] = errors.New("down")
 	if err := task.Run(context.Background()); err != nil {
 		t.Errorf("a failed rated listing failed the task: %v", err)
+	}
+}
+
+// The rated refresh may not get through every title in its budget. It takes
+// them stalest first, so the ones it misses are first in line the next day,
+// instead of the same tail missing out every day.
+func TestRefreshTaskRefreshesRatedTitlesStalestFirst(t *testing.T) {
+	store := refreshStore()
+	now := time.Now().UTC()
+	// Users are in the US and Great Britain: a title was last checked when
+	// its older region was.
+	checked := func(usDaysAgo, gbDaysAgo int) map[string]models.RegionSnapshot {
+		return map[string]models.RegionSnapshot{
+			"US": {FetchedAt: now.AddDate(0, 0, -usDaysAgo)},
+			"GB": {FetchedAt: now.AddDate(0, 0, -gbDaysAgo)},
+		}
+	}
+	notFound := now.AddDate(0, 0, -5)
+	for key, title := range map[string]*models.Title{
+		"movie:701": {Providers: checked(1, 3)},
+		"movie:703": {Providers: checked(1, 1)},
+		"movie:704": {NotFoundAt: &notFound},
+		"movie:705": {Providers: checked(2, 1)},
+		"movie:706": {Providers: map[string]models.RegionSnapshot{"US": {FetchedAt: now}}}, // never checked in GB
+		// movie:702 is not stored: never checked.
+	} {
+		title.ID = key
+		store.PutTitle(title)
+	}
+	rater := primitive.NewObjectID()
+	for _, id := range []int{701, 702, 703, 704, 705, 706} {
+		store.AddRating(&models.IMDbRating{UserID: rater, IMDbID: fmt.Sprintf("tt%07d", id), MediaType: models.MediaTypeMovie, TMDbID: id})
+	}
+	refresher := &recordingRefresher{}
+	task := &RefreshTask{Store: store, Refresher: refresher, Rated: store, DefaultRegion: "US"}
+	if err := task.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(refresher.calls) != 2 {
+		t.Fatalf("%d refresh calls, want the watchlist's and the rated titles'", len(refresher.calls))
+	}
+	var got []int
+	for _, ref := range refresher.calls[1] {
+		got = append(got, ref.TMDbID)
+	}
+	if want := []int{702, 706, 704, 701, 705, 703}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rated titles refreshed in the order %v, want %v (never checked, then oldest first)", got, want)
+	}
+
+	// If the stored titles cannot be read, the run still refreshes them.
+	store.Fail["GetTitles"] = errors.New("down")
+	refresher.calls = nil
+	if err := task.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(refresher.calls) != 2 || len(refresher.calls[1]) != 6 {
+		t.Errorf("calls without the stored titles = %v; want all six rated titles", refresher.calls)
+	}
+}
+
+func TestLastCheckedTakesTheOldestRegion(t *testing.T) {
+	at := time.Date(2026, 3, 10, 6, 0, 0, 0, time.UTC)
+	title := &models.Title{Providers: map[string]models.RegionSnapshot{
+		"US": {FetchedAt: at},
+		"GB": {FetchedAt: at.Add(-time.Hour)},
+	}}
+	for _, tc := range []struct {
+		regions []string
+		want    time.Time
+	}{
+		{[]string{"US"}, at},
+		{[]string{"US", "GB"}, at.Add(-time.Hour)},
+		{[]string{"US", "CA"}, time.Time{}}, // never checked in Canada
+	} {
+		if got := lastChecked(title, tc.regions); !got.Equal(tc.want) {
+			t.Errorf("lastChecked(%v) = %v, want %v", tc.regions, got, tc.want)
+		}
+	}
+	if got := lastChecked(nil, []string{"US"}); !got.IsZero() {
+		t.Errorf("lastChecked(nil) = %v, want zero", got)
 	}
 }
 

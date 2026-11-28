@@ -5,7 +5,7 @@ Each run executes its tasks in order and exits:
 
 | Task      | What it does                                                                                              |
 | --------- | --------------------------------------------------------------------------------------------------------- |
-| `refresh` | Fetches every title on any watchlist (then, within 3 minutes, every rated title) from TMDb, records what changed, and replaces the stored snapshot. |
+| `refresh` | Fetches every title on any watchlist (then, within 3 minutes, every rated title, the longest unchecked first) from TMDb, records what changed, and replaces the stored snapshot. |
 | `imdb`    | Brings the watchlist of every user who linked a public IMDb list in step with that list, once a day.       |
 | `ratings` | Reads the public IMDb ratings of every user who linked them, once a day, for the Rewatch shelf.            |
 | `digest`  | Emails users who are due about titles that newly arrived on their services. Dry run unless told otherwise. |

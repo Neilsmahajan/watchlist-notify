@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/neilsmahajan/watchlist-notify/internal/availability"
@@ -22,15 +23,19 @@ type TitleRefresher interface {
 	RefreshAll(ctx context.Context, refs []models.TitleRef, regions []string) (availability.Summary, error)
 }
 
-// RatedTitleStore lists the titles users rated on IMDb.
+// RatedTitleStore lists the titles users rated on IMDb, and reads the stored
+// titles to tell which were checked longest ago.
 type RatedTitleStore interface {
 	DistinctRatedTitles(ctx context.Context) ([]models.TitleRef, error)
+	GetTitles(ctx context.Context, keys []string, regions []string) (map[string]*models.Title, error)
 }
 
 // ratedRefreshBudget bounds the refresh of rated titles that are on no
 // watchlist (see budget.go). It runs after the watchlist refresh, so it can
 // never hold that back. Titles it does not get to keep their stored
-// availability and are still due on the next run. One TMDb call per title,
+// availability and are still due on the next run, and it takes them in
+// the order they were last checked, never-checked first, so the ones left
+// over are first in line then. One TMDb call per title,
 // 8 in flight, covers a few thousand titles in that time; titles checked
 // within the refresher's minimum age (20 h) cost nothing.
 const ratedRefreshBudget = 3 * time.Minute
@@ -142,6 +147,16 @@ func (t *RefreshTask) refreshRated(ctx context.Context, logger *slog.Logger, wat
 	if len(refs) == 0 {
 		return
 	}
+	keys := make([]string, len(refs))
+	for i, ref := range refs {
+		keys[i] = ref.Key()
+	}
+	if stored, err := t.Rated.GetTitles(ctx, keys, regions); err != nil {
+		// In key order, then: a run still refreshes what it can.
+		logger.Warn("refresh: rated titles could not be ordered", "error", err.Error())
+	} else {
+		stalestFirst(refs, stored, regions)
+	}
 	sum, err := t.Refresher.RefreshAll(ctx, refs, regions)
 	if err != nil {
 		logger.Warn("refresh: rated titles not refreshed", "error", err.Error())
@@ -158,4 +173,39 @@ func (t *RefreshTask) refreshRated(ctx context.Context, logger *slog.Logger, wat
 		"skipped", sum.Skipped,
 		"duration_ms", sum.Duration.Milliseconds(),
 	)
+}
+
+// stalestFirst orders refs by when their availability was last checked, in
+// any of the regions: never first, then oldest first. Ties keep their order.
+func stalestFirst(refs []models.TitleRef, stored map[string]*models.Title, regions []string) {
+	checked := make(map[string]time.Time, len(refs))
+	for _, ref := range refs {
+		checked[ref.Key()] = lastChecked(stored[ref.Key()], regions)
+	}
+	sort.SliceStable(refs, func(i, j int) bool {
+		return checked[refs[i].Key()].Before(checked[refs[j].Key()])
+	})
+}
+
+// lastChecked is when every region of a title was last checked: the oldest
+// of its snapshots, or when TMDb last said it does not know it. A title not
+// stored, or missing a region, was never checked (the zero time).
+func lastChecked(title *models.Title, regions []string) time.Time {
+	if title == nil {
+		return time.Time{}
+	}
+	if title.NotFoundAt != nil {
+		return *title.NotFoundAt
+	}
+	var oldest time.Time
+	for i, region := range regions {
+		snap, ok := title.Snapshot(region)
+		if !ok {
+			return time.Time{}
+		}
+		if i == 0 || snap.FetchedAt.Before(oldest) {
+			oldest = snap.FetchedAt
+		}
+	}
+	return oldest
 }
