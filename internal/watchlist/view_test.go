@@ -125,8 +125,9 @@ func TestListAttachesMetadataAndAvailability(t *testing.T) {
 		Region:    "US",
 		CheckedAt: base.Add(-6 * time.Hour),
 		Link:      "https://example.test/movie:603",
-		Providers: []Provider{{Code: "netflix", Name: "Netflix", LogoPath: "/Netflix.jpg", Access: []string{"subscription"}}},
+		Providers: []Provider{{Code: "netflix", Name: "Netflix", LogoPath: "/Netflix.jpg", Access: []string{"subscription"}, AdFree: true}},
 		Elsewhere: []Provider{{Name: "Amazon Video", LogoPath: "/Amazon Video.jpg", Access: []string{"rent", "buy"}}},
+		AdFree:    true,
 	}
 	if !reflect.DeepEqual(matrix.Availability, want) {
 		t.Errorf("availability =\n%+v\nwant\n%+v", matrix.Availability, want)
@@ -185,6 +186,7 @@ func TestListFilters(t *testing.T) {
 		{"unavailable includes unknown", Options{Available: boolPtr(false)}, []string{"Game of Thrones", "Unlinked", "Missing"}},
 		{"status and available", Options{Status: models.WatchlistStatusPlanned, Available: boolPtr(true)}, []string{"The Matrix"}},
 		{"type, service and search", Options{Type: models.WatchlistTypeMovie, Services: []string{models.ServiceNetflix}, Search: "arr"}, []string{"Arrival"}},
+		{"ad free", Options{AdFree: true}, []string{"The Matrix", "Arrival"}},
 		{"contradictory filters", Options{Services: []string{models.ServiceMax}, Available: boolPtr(true)}, []string{}},
 	}
 	for _, tt := range tests {
@@ -268,24 +270,24 @@ func TestListFacets(t *testing.T) {
 		{
 			name: "whole list",
 			opts: Options{},
-			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, Unavailable: 3, Status: allStatuses},
+			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, AdFree: 2, Unavailable: 3, Status: allStatuses},
 		},
 		{
 			// The status counts keep describing the other tabs; the rest
 			// describes the selected one.
 			name: "status filter",
 			opts: Options{Status: models.WatchlistStatusPlanned},
-			want: Facets{Services: map[string]int{"netflix": 1}, Available: 1, Unavailable: 2, Status: allStatuses},
+			want: Facets{Services: map[string]int{"netflix": 1}, Available: 1, AdFree: 1, Unavailable: 2, Status: allStatuses},
 		},
 		{
 			name: "availability and service filters do not change the counts",
 			opts: Options{Available: boolPtr(true), Services: []string{models.ServiceHulu}},
-			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, Unavailable: 3, Status: allStatuses},
+			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, AdFree: 2, Unavailable: 3, Status: allStatuses},
 		},
 		{
 			name: "type filter narrows everything",
 			opts: Options{Type: models.WatchlistTypeMovie},
-			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1}, Available: 2, Unavailable: 2, Status: map[string]int{"planned": 3, "finished": 1}},
+			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1}, Available: 2, AdFree: 2, Unavailable: 2, Status: map[string]int{"planned": 3, "finished": 1}},
 		},
 		{
 			name: "search narrows everything",
@@ -295,7 +297,7 @@ func TestListFacets(t *testing.T) {
 		{
 			name: "paging does not change the counts",
 			opts: Options{Limit: 1, Offset: 3},
-			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, Unavailable: 3, Status: allStatuses},
+			want: Facets{Services: map[string]int{"netflix": 2, "hulu": 1, "max": 1}, Available: 2, AdFree: 2, Unavailable: 3, Status: allStatuses},
 		},
 	}
 	for _, tt := range tests {
@@ -493,10 +495,10 @@ func TestBuildAvailability(t *testing.T) {
 	}
 	active := map[string]bool{models.ServiceParamountPlus: true, models.ServiceTubi: true, models.ServiceNetflix: true, models.ServiceDisneyPlus: true}
 
-	got := BuildAvailability(snap, "US", active)
+	got := BuildAvailability(snap, "US", active, nil)
 
 	wantProviders := []Provider{
-		{Code: "paramount_plus", Name: "Paramount+", LogoPath: "/Paramount Plus Premium.jpg", Access: []string{"subscription"}},
+		{Code: "paramount_plus", Name: "Paramount+", LogoPath: "/Paramount Plus Premium.jpg", Access: []string{"subscription"}, AdFree: true},
 		{Code: "tubi", Name: "Tubi", LogoPath: "/Tubi TV.jpg", Access: []string{"free", "ads"}},
 	}
 	if !reflect.DeepEqual(got.Providers, wantProviders) {
@@ -516,12 +518,85 @@ func TestBuildAvailability(t *testing.T) {
 		t.Errorf("Unmatched = %v, want %v", got.Unmatched(active), want)
 	}
 
-	empty := BuildAvailability(models.RegionSnapshot{FetchedAt: base}, "US", active)
+	empty := BuildAvailability(models.RegionSnapshot{FetchedAt: base}, "US", active, nil)
 	if empty.Providers == nil || empty.Elsewhere == nil {
 		t.Error("an empty snapshot should produce empty, non-nil provider lists")
 	}
 	var none *Availability
 	if got := none.Unmatched(map[string]bool{"netflix": true, "hulu": false}); !reflect.DeepEqual(got, []string{"netflix"}) {
 		t.Errorf("nil availability Unmatched = %v", got)
+	}
+}
+
+func TestAdFree(t *testing.T) {
+	subscription := []models.ProviderOffer{offer(8, "Netflix", models.AccessSubscription)}
+	tests := []struct {
+		name         string
+		offers       []models.ProviderOffer
+		active, ads  map[string]bool
+		wantProvider bool // the provider in Providers is ad-free
+		wantTitle    bool // Availability.AdFree
+	}{
+		{"subscription, plan not set", subscription, map[string]bool{"netflix": true}, nil, true, true},
+		{"subscription, plan has ads", subscription, map[string]bool{"netflix": true}, map[string]bool{"netflix": true}, false, false},
+		{"ads plan on another service does not matter", subscription, map[string]bool{"netflix": true}, map[string]bool{"hulu": true}, true, true},
+		{"free service always has ads", []models.ProviderOffer{offer(73, "Tubi TV", models.AccessFree)}, map[string]bool{"tubi": true}, nil, false, false},
+		{"ad-supported service", []models.ProviderOffer{offer(73, "Tubi TV", models.AccessAds)}, map[string]bool{"tubi": true}, nil, false, false},
+		{"subscription offer on a free service", []models.ProviderOffer{offer(73, "Tubi TV", models.AccessSubscription)}, map[string]bool{"tubi": true}, nil, false, false},
+		{"only the ad tier of a paid service", []models.ProviderOffer{offer(15, "Hulu", models.AccessAds)}, map[string]bool{"hulu": true}, nil, false, false},
+		{"rent only is not the user's service", []models.ProviderOffer{offer(8, "Netflix", models.AccessRent)}, map[string]bool{"netflix": true}, nil, false, false},
+		{"service the user does not have", subscription, map[string]bool{}, nil, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := BuildAvailability(models.RegionSnapshot{FetchedAt: base, Offers: tt.offers}, "US", tt.active, tt.ads)
+			if got.AdFree != tt.wantTitle {
+				t.Errorf("Availability.AdFree = %v, want %v", got.AdFree, tt.wantTitle)
+			}
+			for _, p := range got.Providers {
+				if p.AdFree != tt.wantProvider {
+					t.Errorf("provider %s AdFree = %v, want %v", p.Code, p.AdFree, tt.wantProvider)
+				}
+			}
+			for _, p := range got.Elsewhere {
+				if p.AdFree {
+					t.Errorf("elsewhere provider %s must not be ad-free", p.Name)
+				}
+			}
+		})
+	}
+
+	t.Run("any ad-free provider makes the title ad-free", func(t *testing.T) {
+		snap := models.RegionSnapshot{FetchedAt: base, Offers: []models.ProviderOffer{
+			offer(8, "Netflix", models.AccessSubscription), offer(384, "HBO Max", models.AccessSubscription),
+		}}
+		active := map[string]bool{"netflix": true, "max": true}
+		got := BuildAvailability(snap, "US", active, map[string]bool{"netflix": true})
+		if !got.AdFree {
+			t.Error("title should be ad-free through HBO Max")
+		}
+	})
+}
+
+func TestUserAdPlanCodes(t *testing.T) {
+	u := &models.User{Services: []models.ServiceSubscription{
+		{Code: "netflix", Active: true, Plan: models.PlanAds},
+		{Code: "hulu", Active: true},
+		{Code: "max", Active: false, Plan: models.PlanAds}, // switched off
+	}}
+	if got := u.AdPlanCodes(); !reflect.DeepEqual(got, map[string]bool{"netflix": true}) {
+		t.Errorf("AdPlanCodes = %v", got)
+	}
+}
+
+func TestListAdFreeUsesThePlan(t *testing.T) {
+	f := newFixture()
+	f.user.Services[0].Plan = models.PlanAds // Netflix has ads for this user
+	if got := titles(f.list(t, Options{AdFree: true})); len(got) != 0 {
+		t.Errorf("ad-free items = %v, want none", got)
+	}
+	view := f.list(t, Options{})
+	if view.Facets.AdFree != 0 {
+		t.Errorf("Facets.AdFree = %d, want 0", view.Facets.AdFree)
 	}
 }

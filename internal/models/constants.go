@@ -78,6 +78,20 @@ var serviceNames = func() map[string]string {
 	return names
 }()
 
+// ServiceAccessFor returns how a service is accessed, or "" when the code is
+// not in the catalog.
+func ServiceAccessFor(code string) string {
+	return serviceAccess[code]
+}
+
+var serviceAccess = func() map[string]string {
+	access := make(map[string]string, len(ServiceCatalog))
+	for _, s := range ServiceCatalog {
+		access[s.Code] = s.Access
+	}
+	return access
+}()
+
 // ServiceName returns the display name for a service code, or the code itself
 // when it is not in the catalog.
 func ServiceName(code string) string {

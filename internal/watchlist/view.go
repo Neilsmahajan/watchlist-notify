@@ -37,6 +37,9 @@ type Options struct {
 	// Available keeps items that are (true) or are not (false) streaming on
 	// one of the user's active services. Nil does not filter.
 	Available *bool
+	// AdFree keeps only items that one of the user's services plays without
+	// ads on their plan.
+	AdFree bool
 	// Sort is a field name, optionally prefixed with "-" for descending:
 	// added_at, title, year, status, rating, runtime, available. Anything
 	// else sorts by -added_at.
@@ -62,6 +65,11 @@ type Item struct {
 	services map[string]bool // every service code streaming the title
 }
 
+// adFree reports whether one of the user's services plays the item without ads.
+func (it *Item) adFree() bool {
+	return it.Availability != nil && it.Availability.AdFree
+}
+
 // available reports whether one of the user's services streams the item.
 func (it *Item) available() bool {
 	return it.Availability != nil && len(it.Availability.Providers) > 0
@@ -77,6 +85,9 @@ type Facets struct {
 	// user's active services streams them.
 	Available   int `json:"available"`
 	Unavailable int `json:"unavailable"`
+	// AdFree counts the items one of the user's services plays without ads.
+	// Like Available it ignores the service and availability filters.
+	AdFree int `json:"ad_free"`
 	// Status counts items per status.
 	Status map[string]int `json:"status"`
 }
@@ -161,10 +172,10 @@ func (l *Lister) List(ctx context.Context, user *models.User, opts Options) (*Vi
 		view.Timings.TMDb = time.Since(tmdbStart)
 	}
 
-	active := user.ActiveServiceCodes()
+	active, adPlans := user.ActiveServiceCodes(), user.AdPlanCodes()
 	rows := make([]Item, 0, len(items))
 	for _, item := range items {
-		rows = append(rows, join(item, titles, region, active))
+		rows = append(rows, join(item, titles, region, active, adPlans))
 	}
 
 	// Type and search narrow everything, facets included.
@@ -192,6 +203,9 @@ func (l *Lister) List(ctx context.Context, user *models.User, opts Options) (*Vi
 		} else {
 			view.Facets.Unavailable++
 		}
+		if rows[i].adFree() {
+			view.Facets.AdFree++
+		}
 	}
 
 	if len(opts.Services) > 0 {
@@ -207,6 +221,10 @@ func (l *Lister) List(ctx context.Context, user *models.User, opts Options) (*Vi
 	if opts.Available != nil {
 		want := *opts.Available
 		rows = filter(rows, func(it *Item) bool { return it.available() == want })
+	}
+
+	if opts.AdFree {
+		rows = filter(rows, func(it *Item) bool { return it.adFree() })
 	}
 
 	sortItems(rows, opts.Sort)
@@ -238,7 +256,7 @@ func withoutSnapshot(refs []models.TitleRef, titles map[string]*models.Title, re
 }
 
 // join attaches the stored title to an item.
-func join(item *models.WatchlistItem, titles map[string]*models.Title, region string, active map[string]bool) Item {
+func join(item *models.WatchlistItem, titles map[string]*models.Title, region string, active, adPlans map[string]bool) Item {
 	row := Item{WatchlistItem: item}
 	ref, ok := item.TitleRef()
 	if !ok {
@@ -258,7 +276,7 @@ func join(item *models.WatchlistItem, titles map[string]*models.Title, region st
 	if !ok {
 		return row
 	}
-	row.Availability = BuildAvailability(snap, region, active)
+	row.Availability = BuildAvailability(snap, region, active, adPlans)
 	row.services = make(map[string]bool)
 	for _, svc := range snap.Services() {
 		row.services[svc.Code] = true

@@ -262,6 +262,7 @@ type WatchlistListMeta struct {
 // @Param search query string false "Case-insensitive search in title"
 // @Param service query []string false "Keep items streaming on any of these service codes (repeat the parameter or separate with commas)" collectionFormat(multi)
 // @Param available query boolean false "Keep items that are (true) or are not (false) streaming on one of the user's active services"
+// @Param no_ads query boolean false "Keep only items that one of the user's services plays without ads, given the plans the user declared (see PATCH /api/me/services)"
 // @Param sort query string false "Sort field (prefix with - for descending): added_at, title, year, status, rating, runtime, available" default(-added_at)
 // @Success 200 {object} WatchlistListResponse "Watchlist items with pagination metadata and facets"
 // @Header 200 {string} Server-Timing "db, tmdb and total durations in milliseconds"
@@ -304,6 +305,12 @@ func (s *Server) listWatchlistItemsHandler(c *gin.Context) {
 	if opts.Available, ok = parseOptionalBool(q.Get("available")); !ok {
 		jsonError(c, http.StatusBadRequest, "invalid available filter")
 		return
+	}
+	if noAds, ok := parseOptionalBool(q.Get("no_ads")); !ok {
+		jsonError(c, http.StatusBadRequest, "invalid no_ads filter")
+		return
+	} else if noAds != nil {
+		opts.AdFree = *noAds
 	}
 
 	view, err := s.lister.List(c.Request.Context(), user, opts)

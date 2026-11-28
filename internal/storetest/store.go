@@ -141,7 +141,25 @@ func cloneUser(u *models.User) *models.User {
 		cp.IMDbSync = &sync
 	}
 	cp.IMDbAttemptAt = msPtr(u.IMDbAttemptAt)
+	cp.Services = append([]models.ServiceSubscription(nil), u.Services...)
 	return &cp
+}
+
+// UpdateServices replaces the user's services, as the real one does, and
+// returns the updated user.
+func (s *Store) UpdateServices(ctx context.Context, userID primitive.ObjectID, services []models.ServiceSubscription) (*models.User, error) {
+	unlock, err := s.begin(ctx, "UpdateServices")
+	defer unlock()
+	if err != nil {
+		return nil, err
+	}
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, errors.New("storetest: no such user")
+	}
+	u.Services = append([]models.ServiceSubscription(nil), services...)
+	s.Writes++
+	return cloneUser(u), nil
 }
 
 // AddItem stores a watchlist item, assigning an ID when it has none.
