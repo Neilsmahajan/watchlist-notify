@@ -1,0 +1,18 @@
+[
+  {"type":"movie","tmdb_id":603,"imdb_id":"tt0133093","score":10,"rated_at":"2019-03-03T00:00:00Z"},
+  {"type":"movie","tmdb_id":155,"imdb_id":"tt0468569","score":10,"rated_at":"2019-03-12T00:00:00Z"},
+  {"type":"movie","tmdb_id":496243,"imdb_id":"tt6751668","score":9,"rated_at":"2019-04-08T00:00:00Z"},
+  {"type":"movie","tmdb_id":129,"imdb_id":"tt0245429","score":10,"rated_at":"2019-05-23T00:00:00Z"},
+  {"type":"movie","tmdb_id":1124,"imdb_id":"tt0482571","score":9,"rated_at":"2019-07-25T00:00:00Z"},
+  {"type":"movie","tmdb_id":105,"imdb_id":"tt0088763","score":8,"rated_at":"2019-10-14T00:00:00Z"},
+  {"type":"movie","tmdb_id":545611,"imdb_id":"tt6710474","score":9,"rated_at":"2020-01-21T00:00:00Z"},
+  {"type":"movie","tmdb_id":157336,"imdb_id":"tt0816692","score":10,"rated_at":"2020-05-17T00:00:00Z"},
+  {"type":"movie","tmdb_id":244786,"imdb_id":"tt2582802","score":9,"rated_at":"2020-09-29T00:00:00Z"},
+  {"type":"movie","tmdb_id":313369,"imdb_id":"tt3783958","score":8,"rated_at":"2021-03-01T00:00:00Z"},
+  {"type":"movie","tmdb_id":152601,"imdb_id":"tt1798709","score":9,"rated_at":"2021-08-19T00:00:00Z"},
+  {"type":"movie","tmdb_id":10681,"imdb_id":"tt0910970","score":8,"rated_at":"2022-02-24T00:00:00Z"},
+  {"type":"show","tmdb_id":1396,"imdb_id":"tt0903747","score":10,"rated_at":"2022-09-19T00:00:00Z"},
+  {"type":"show","tmdb_id":1399,"imdb_id":"tt0944947","score":9,"rated_at":"2023-05-02T00:00:00Z"},
+  {"type":"show","tmdb_id":66732,"imdb_id":"tt4574334","score":8,"rated_at":"2023-12-31T00:00:00Z"},
+  {"type":"show","tmdb_id":2316,"imdb_id":"tt0386676","score":9,"rated_at":"2024-09-17T00:00:00Z"}
+]

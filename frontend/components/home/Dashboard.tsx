@@ -1,17 +1,19 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import RatedShelf from "@/components/rewatch/RatedShelf";
 import TitleShelf from "@/components/home/TitleShelf";
 import TonightPanel from "@/components/home/TonightPanel";
 import ServiceLogo from "@/components/ServiceLogo";
 import NoAdsToggle from "@/components/watchlist/NoAdsToggle";
 import { Button, EmptyState, Notice, PageShell } from "@/components/ui";
 import { IconArrowRight, IconPlus } from "@/components/icons";
-import { getMe, getServices, getWatchlist } from "@/lib/api/backend";
+import { getMe, getRatings, getServices, getWatchlist } from "@/lib/api/backend";
 import type { SessionUser } from "@/lib/auth/types";
 import { serviceName, type ServiceNames } from "@/lib/services";
 import { STATUS_LABELS, totalOf, type WatchlistStatus } from "@/lib/watchlist/types";
 
 const SHELF = 14;
+const REWATCH_SHELF = 14;
 const STATUSES: WatchlistStatus[] = ["planned", "watching", "finished"];
 
 function firstName(user: SessionUser): string | null {
@@ -68,7 +70,7 @@ export default async function Dashboard({
   // Keep only ad-free titles on the Ready to watch shelf.
   noAds?: boolean;
 }) {
-  const [overall, ready, shelf, watching, services, me] = await Promise.all([
+  const [overall, ready, shelf, watching, services, me, rated] = await Promise.all([
     getWatchlist(token, "limit=1"),
     getWatchlist(token, `available=true&status=planned&sort=-added_at&limit=${SHELF}`),
     // The shelf itself; the headline and the count above it ignore the filter.
@@ -78,6 +80,9 @@ export default async function Dashboard({
     getWatchlist(token, `status=watching&sort=-added_at&limit=${SHELF}`),
     getServices(token),
     getMe(token),
+    // The Rewatch shelf: top-scored rated titles streaming now. One more call,
+    // made with the rest; a failure just leaves the shelf out.
+    getRatings(token, `sort=-score&available=true&limit=${REWATCH_SHELF}`),
   ]);
 
   const name = firstName(user);
@@ -116,6 +121,8 @@ export default async function Dashboard({
   const watchingItems = watching.ok ? (watching.data.items ?? []) : [];
   const watchingCount = watching.ok ? watching.data.meta.total : 0;
   const onServices = facets.available ?? 0;
+  const ratedItems = rated.ok && rated.data.meta.linked ? (rated.data.items ?? []) : [];
+  const ratedCount = rated.ok ? rated.data.meta.total : 0;
 
   // "What should I watch tonight?" is drawn only when the API says it has the
   // feature: an API without an Anthropic key, an older API and a profile that
@@ -250,6 +257,16 @@ export default async function Dashboard({
           linkLabel={`All ${watchingCount.toLocaleString("en-US")}`}
         >
           <TitleShelf items={watchingItems} names={names} label="Keep watching" />
+        </Section>
+      )}
+
+      {ratedItems.length > 0 && (
+        <Section
+          title="Rewatch something you loved"
+          href="/rewatch"
+          linkLabel={`See all ${ratedCount.toLocaleString("en-US")}`}
+        >
+          <RatedShelf items={ratedItems} names={names} label="Rewatch something you loved" />
         </Section>
       )}
 

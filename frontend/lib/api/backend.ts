@@ -1,3 +1,4 @@
+import type { RatingsPage } from "@/lib/ratings/types";
 import type { Me, Service, WatchlistPage } from "@/lib/watchlist/types";
 
 // Calls from the Next server to the Go API. Pages render from these directly
@@ -50,6 +51,14 @@ export function getWatchlist(token: string, query: string) {
     `/api/watchlist?${query}`,
     authed(token),
     "Your watchlist could not be loaded.",
+  );
+}
+
+export function getRatings(token: string, query: string) {
+  return load<RatingsPage>(
+    `/api/ratings?${query}`,
+    authed(token),
+    "Your ratings could not be loaded.",
   );
 }
 

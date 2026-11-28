@@ -10,6 +10,7 @@ import {
   IconHome,
   IconList,
   IconSearch,
+  IconStar,
   IconSettings,
 } from "@/components/icons";
 
@@ -22,6 +23,7 @@ export type HeaderUser = {
 const LINKS = [
   { href: "/", label: "Home", icon: IconHome },
   { href: "/watchlist", label: "Watchlist", icon: IconList },
+  { href: "/rewatch", label: "Rewatch", icon: IconStar },
   { href: "/search", label: "Search", icon: IconSearch },
   { href: "/settings", label: "Settings", icon: IconSettings },
 ];
@@ -93,7 +95,7 @@ export default function SiteHeader({ user }: { user: HeaderUser | null }) {
           aria-label="Main"
           className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
         >
-          <ul className="mx-auto grid max-w-md grid-cols-4">
+          <ul className="mx-auto grid max-w-md grid-cols-5">
             {LINKS.map((link) => {
               const current = isCurrent(pathname, link.href);
               const LinkIcon = link.icon;

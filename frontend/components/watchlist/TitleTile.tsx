@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Poster from "@/components/Poster";
 import ServiceLogo from "@/components/ServiceLogo";
 import { cx } from "@/components/ui";
@@ -15,11 +16,15 @@ type TitleTileProps = {
   names: ServiceNames;
   onOpen: (item: WatchlistItem) => void;
   eager?: boolean;
+  // Drawn on the poster's top corner, e.g. the user's own score.
+  badge?: ReactNode;
+  // A line under the title and year, e.g. when it was rated.
+  caption?: ReactNode;
 };
 
 // One title in the grid: the poster, where it streams on the user's
 // services, and its name. The whole tile is one button that opens the detail.
-export default function TitleTile({ item, names, onOpen, eager }: TitleTileProps) {
+export default function TitleTile({ item, names, onOpen, eager, badge, caption }: TitleTileProps) {
   const providers = item.availability?.providers ?? [];
   const available = providers.length > 0;
   const providerNames = providers.map((p) => serviceName(p.code, names, p.name));
@@ -60,6 +65,8 @@ export default function TitleTile({ item, names, onOpen, eager }: TitleTileProps
             </span>
           )}
 
+          {badge}
+
           {available && (
             <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-1 rounded-b-lg bg-gradient-to-t from-black/85 via-black/45 to-transparent px-1.5 pb-1.5 pt-7">
               {providers.slice(0, MAX_LOGOS).map((provider, index) => (
@@ -85,6 +92,7 @@ export default function TitleTile({ item, names, onOpen, eager }: TitleTileProps
           {item.title}
         </span>
         {slate && <span className="slate mt-1 block text-faint">{slate}</span>}
+        {caption}
         {/* Positioned against the tile (the button is relative), so it stays
             inside a row that scrolls sideways. */}
         <span className="sr-only">
