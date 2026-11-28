@@ -668,7 +668,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Add, remove, or toggle streaming service subscriptions for the authenticated user",
+                "description": "Add, remove, or toggle streaming service subscriptions for the authenticated user, and declare per service whether the user's plan plays ads. plans entries are {code, plan} with plan \"ads\" (my plan has ads) or \"\" (no ads); the service must be one the user has after the add/remove/toggle changes, and \"ads\" is refused for free, ad-supported services (Pluto TV, Tubi, ...), which always have ads.",
                 "consumes": [
                     "application/json"
                 ],
@@ -692,6 +692,20 @@ const docTemplate = `{
                                     "type": "array",
                                     "items": {
                                         "type": "string"
+                                    }
+                                },
+                                "plans": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "code": {
+                                                "type": "string"
+                                            },
+                                            "plan": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 },
                                 "remove": {
@@ -1009,6 +1023,12 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "Keep items that are (true) or are not (false) streaming on one of the user's active services",
                         "name": "available",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Keep only items that one of the user's services plays without ads, given the plans the user declared (see PATCH /api/me/services)",
+                        "name": "no_ads",
                         "in": "query"
                     },
                     {
@@ -1638,6 +1658,10 @@ const docTemplate = `{
         "github_com_neilsmahajan_watchlist-notify_internal_watchlist.Availability": {
             "type": "object",
             "properties": {
+                "ad_free": {
+                    "description": "AdFree is true when at least one of Providers plays the title without\nads on the user's plan.",
+                    "type": "boolean"
+                },
                 "checked_at": {
                     "type": "string"
                 },
@@ -1667,6 +1691,10 @@ const docTemplate = `{
         "github_com_neilsmahajan_watchlist-notify_internal_watchlist.Facets": {
             "type": "object",
             "properties": {
+                "ad_free": {
+                    "description": "AdFree counts the items one of the user's services plays without ads.\nLike Available it ignores the service and availability filters.",
+                    "type": "integer"
+                },
                 "available": {
                     "description": "Available and Unavailable split the same items by whether one of the\nuser's active services streams them.",
                     "type": "integer"
@@ -1776,6 +1804,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "ad_free": {
+                    "description": "AdFree is meaningful only in Availability.Providers: the user's plan\non this service plays the title without ads.",
+                    "type": "boolean"
                 },
                 "code": {
                     "description": "Code is our service code; empty for providers we do not model.",
@@ -2023,6 +2055,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "ad_free": {
+                    "description": "AdFree is true when the user's plan on this service plays the title\nwithout ads.",
+                    "type": "boolean"
                 },
                 "code": {
                     "type": "string"
