@@ -23,6 +23,9 @@ type Availability struct {
 	// Elsewhere is everything else: services the user does not have, and
 	// rent or buy offers.
 	Elsewhere []Provider `json:"elsewhere"`
+	// AdFree is true when at least one of Providers plays the title without
+	// ads on the user's plan.
+	AdFree bool `json:"ad_free"`
 }
 
 // Provider is one service or storefront offering a title.
@@ -32,6 +35,9 @@ type Provider struct {
 	Name     string   `json:"name"`
 	LogoPath string   `json:"logo_path,omitempty"`
 	Access   []string `json:"access"` // subscription | free | ads | rent | buy
+	// AdFree is meaningful only in Availability.Providers: the user's plan
+	// on this service plays the title without ads.
+	AdFree bool `json:"ad_free"`
 }
 
 // accessOrder ranks access types for display, cheapest for the viewer first.
@@ -39,15 +45,32 @@ var accessOrder = []string{
 	models.AccessSubscription, models.AccessFree, models.AccessAds, models.AccessRent, models.AccessBuy,
 }
 
+// adFree reports whether a provider the user has plays a title without ads:
+// the title is on its subscription tier, the service is a paid one, and the
+// user has not said their plan has ads. Free, ad-supported services (Pluto TV,
+// Tubi, ...) always play ads.
+func adFree(p Provider, adPlans map[string]bool) bool {
+	if p.Code == "" || adPlans[p.Code] || models.ServiceAccessFor(p.Code) != models.ServiceAccessSubscription {
+		return false
+	}
+	for _, access := range p.Access {
+		if access == models.AccessSubscription {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildAvailability turns a stored snapshot into a user's view of it. active
-// holds the service codes the user has.
+// holds the service codes the user has, and adPlans the subset whose plan the
+// user marked as having ads (nil means none).
 //
 // Offers are grouped by service code, so "Paramount Plus Premium" and
 // "Paramount Plus Essential" show up once, as Paramount+. Providers without a
 // code are grouped by TMDb provider ID. A service counts as one of the user's
 // only if it streams the title; a service the user has that merely rents it
 // out is listed under Elsewhere.
-func BuildAvailability(snap models.RegionSnapshot, region string, active map[string]bool) *Availability {
+func BuildAvailability(snap models.RegionSnapshot, region string, active, adPlans map[string]bool) *Availability {
 	type group struct {
 		provider Provider
 		access   map[string]bool
@@ -101,6 +124,8 @@ func BuildAvailability(snap models.RegionSnapshot, region string, active map[str
 			g.provider.Access = append(g.provider.Access, access)
 		}
 		if mine {
+			g.provider.AdFree = adFree(g.provider, adPlans)
+			out.AdFree = out.AdFree || g.provider.AdFree
 			out.Providers = append(out.Providers, g.provider)
 		} else {
 			out.Elsewhere = append(out.Elsewhere, g.provider)

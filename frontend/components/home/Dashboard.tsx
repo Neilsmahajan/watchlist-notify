@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import TitleShelf from "@/components/home/TitleShelf";
 import TonightPanel from "@/components/home/TonightPanel";
 import ServiceLogo from "@/components/ServiceLogo";
+import NoAdsToggle from "@/components/watchlist/NoAdsToggle";
 import { Button, EmptyState, Notice, PageShell } from "@/components/ui";
 import { IconArrowRight, IconPlus } from "@/components/icons";
 import { getMe, getServices, getWatchlist } from "@/lib/api/backend";
@@ -23,11 +24,14 @@ function Section({
   title,
   href,
   linkLabel,
+  aside,
   children,
 }: {
   title: string;
   href?: string;
   linkLabel?: string;
+  // Controls shown under the heading, e.g. a filter.
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -44,6 +48,7 @@ function Section({
           </Link>
         )}
       </div>
+      {aside && <div className="-mt-2 mb-5 flex flex-wrap gap-2">{aside}</div>}
       {children}
     </section>
   );
@@ -53,10 +58,23 @@ function Section({
 // requests made together: counts for the whole list, a dozen titles for each
 // row, the services, and the profile, which says whether this API offers
 // tonight's picks. The list itself is never downloaded here.
-export default async function Dashboard({ user, token }: { user: SessionUser; token: string }) {
-  const [overall, ready, watching, services, me] = await Promise.all([
+export default async function Dashboard({
+  user,
+  token,
+  noAds = false,
+}: {
+  user: SessionUser;
+  token: string;
+  // Keep only ad-free titles on the Ready to watch shelf.
+  noAds?: boolean;
+}) {
+  const [overall, ready, shelf, watching, services, me] = await Promise.all([
     getWatchlist(token, "limit=1"),
     getWatchlist(token, `available=true&status=planned&sort=-added_at&limit=${SHELF}`),
+    // The shelf itself; the headline and the count above it ignore the filter.
+    noAds
+      ? getWatchlist(token, `available=true&no_ads=true&status=planned&sort=-added_at&limit=${SHELF}`)
+      : null,
     getWatchlist(token, `status=watching&sort=-added_at&limit=${SHELF}`),
     getServices(token),
     getMe(token),
@@ -91,8 +109,10 @@ export default async function Dashboard({ user, token }: { user: SessionUser; to
   const mine = catalogue.filter((service) => service.active);
   const names: ServiceNames = Object.fromEntries(catalogue.map((s) => [s.code, s.name]));
 
-  const readyItems = ready.ok ? (ready.data.items ?? []) : [];
+  const shelfResult = shelf ?? ready;
+  const readyItems = shelfResult.ok ? (shelfResult.data.items ?? []) : [];
   const readyCount = ready.ok ? ready.data.meta.total : 0;
+  const shelfCount = shelfResult.ok ? shelfResult.data.meta.total : 0;
   const watchingItems = watching.ok ? (watching.data.items ?? []) : [];
   const watchingCount = watching.ok ? watching.data.meta.total : 0;
   const onServices = facets.available ?? 0;
@@ -193,21 +213,33 @@ export default async function Dashboard({ user, token }: { user: SessionUser; to
         </Notice>
       )}
 
-      {!ready.ok && (
+      {!shelfResult.ok && (
         <Notice tone="error" className="mt-8">
-          {ready.error}
+          {shelfResult.error}
         </Notice>
       )}
 
       {showTonight && <TonightPanel names={names} />}
 
-      {readyItems.length > 0 && (
+      {(readyCount > 0 || noAds) && (
         <Section
           title="Ready to watch"
-          href="/watchlist?status=planned&available=true"
-          linkLabel={`All ${readyCount.toLocaleString("en-US")}`}
+          href={`/watchlist?status=planned&available=true${noAds ? "&no_ads=1" : ""}`}
+          linkLabel={`All ${(noAds ? shelfCount : readyCount).toLocaleString("en-US")}`}
+          aside={<NoAdsToggle pressed={noAds} href={noAds ? "/" : "/?no_ads=1"} />}
         >
-          <TitleShelf items={readyItems} names={names} label="Ready to watch" />
+          {readyItems.length > 0 ? (
+            <TitleShelf items={readyItems} names={names} label="Ready to watch" />
+          ) : (
+            <p className="text-sm leading-relaxed text-muted">
+              Nothing planned is ad-free on your services right now. If a plan of yours
+              has no ads, say so in{" "}
+              <Link href="/settings#services" className="text-accent-text underline-offset-4 hover:underline">
+                your services
+              </Link>
+              .
+            </p>
+          )}
         </Section>
       )}
 

@@ -126,6 +126,7 @@ func (h *harness) newRouter(fetcher availability.Fetcher) *gin.Engine {
 	api.POST("/watchlist", s.createWatchlistItemHandler)
 	api.GET("/availability/:id", s.availabilityHandler)
 	api.POST("/availability/batch", s.batchAvailabilityHandler)
+	api.PATCH("/me/services", s.updateUserServicesHandler)
 	return r
 }
 
@@ -229,7 +230,7 @@ func TestListWatchlistResponseShape(t *testing.T) {
 	}
 
 	av := matrix["availability"].(map[string]any)
-	wantProviders := []any{map[string]any{"code": "netflix", "name": "Netflix", "logo_path": "/logo.jpg", "access": []any{"subscription"}}}
+	wantProviders := []any{map[string]any{"code": "netflix", "name": "Netflix", "logo_path": "/logo.jpg", "access": []any{"subscription"}, "ad_free": true}}
 	if !reflect.DeepEqual(av["providers"], wantProviders) {
 		t.Errorf("providers = %v, want %v", av["providers"], wantProviders)
 	}
@@ -246,6 +247,7 @@ func TestListWatchlistResponseShape(t *testing.T) {
 		"facets": map[string]any{
 			"services":    map[string]any{"netflix": float64(1), "hulu": float64(1), "max": float64(1)},
 			"available":   float64(2),
+			"ad_free":     float64(1),
 			"unavailable": float64(1),
 			"status":      map[string]any{"planned": float64(1), "watching": float64(1), "finished": float64(1)},
 		},
@@ -448,7 +450,7 @@ func TestAvailabilityFromTheStore(t *testing.T) {
 		"region": "US",
 		"providers": []any{map[string]any{
 			"code": "netflix", "name": "Netflix", "logo_path": "/logo.jpg",
-			"link": "https://example.test/movie:603", "access": []any{"subscription"},
+			"link": "https://example.test/movie:603", "access": []any{"subscription"}, "ad_free": true,
 		}},
 		"unmatched_user_services": []any{"hulu"},
 	}
@@ -743,5 +745,69 @@ func TestHealth(t *testing.T) {
 	body := h.get("/health", http.StatusServiceUnavailable)
 	if body["status"] != "unavailable" || strings.Contains(fmt.Sprint(body), "database down") {
 		t.Errorf("unhealthy body = %v; want status unavailable and no internal error text", body)
+	}
+}
+
+func TestWatchlistNoAdsFilter(t *testing.T) {
+	h := newHarness(t)
+	h.seed()
+
+	if got, want := itemTitles(h.get("/api/watchlist?no_ads=true", http.StatusOK)), []string{"The Matrix"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("no_ads=true = %v, want %v", got, want)
+	}
+	if got := itemTitles(h.get("/api/watchlist?no_ads=false", http.StatusOK)); len(got) != 3 {
+		t.Errorf("no_ads=false = %v, want everything", got)
+	}
+	h.get("/api/watchlist?no_ads=maybe", http.StatusBadRequest)
+
+	h.do(http.MethodPatch, "/api/me/services", `{"plans":[{"code":"netflix","plan":"ads"}]}`)
+	if got := itemTitles(h.get("/api/watchlist?no_ads=true", http.StatusOK)); len(got) != 0 {
+		t.Errorf("after marking Netflix as having ads, no_ads=true = %v, want none", got)
+	}
+}
+
+func TestUpdateServicePlans(t *testing.T) {
+	plans := func(h *harness) map[string]string {
+		got := map[string]string{}
+		for _, svc := range h.store.User(h.user.ID).Services {
+			got[svc.Code] = svc.Plan
+		}
+		return got
+	}
+	tests := []struct {
+		name     string
+		body     string
+		wantCode int
+		want     map[string]string // plans stored afterwards
+	}{
+		{"mark ads", `{"plans":[{"code":"netflix","plan":"ads"}]}`, http.StatusOK, map[string]string{"netflix": "ads", "hulu": ""}},
+		{"code is case-insensitive", `{"plans":[{"code":"Netflix","plan":"ads"}]}`, http.StatusOK, map[string]string{"netflix": "ads", "hulu": ""}},
+		{"clear a plan", `{"plans":[{"code":"hulu","plan":"ads"},{"code":"hulu","plan":""}]}`, http.StatusOK, map[string]string{"netflix": "", "hulu": ""}},
+		{"add a service and set its plan together", `{"add":["max"],"plans":[{"code":"max","plan":"ads"}]}`, http.StatusOK, map[string]string{"netflix": "", "hulu": "", "max": "ads"}},
+		{"unknown code", `{"plans":[{"code":"nope","plan":"ads"}]}`, http.StatusBadRequest, nil},
+		{"unknown plan", `{"plans":[{"code":"netflix","plan":"premium"}]}`, http.StatusBadRequest, nil},
+		{"service the user does not have", `{"plans":[{"code":"peacock","plan":"ads"}]}`, http.StatusBadRequest, nil},
+		{"service being removed in the same request", `{"remove":["netflix"],"plans":[{"code":"netflix","plan":"ads"}]}`, http.StatusBadRequest, nil},
+		{"free service always has ads", `{"add":["tubi"],"plans":[{"code":"tubi","plan":"ads"}]}`, http.StatusBadRequest, nil},
+		{"nothing to do", `{"plans":[]}`, http.StatusBadRequest, nil},
+		{"add and remove still work without plans", `{"add":["max"],"remove":["hulu"]}`, http.StatusOK, map[string]string{"netflix": "", "hulu": "", "max": ""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			rec := h.do(http.MethodPatch, "/api/me/services", tt.body)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body)
+			}
+			if tt.wantCode != http.StatusOK {
+				if got := plans(h); got["netflix"] != "" || got["hulu"] != "" || len(got) != 2 {
+					t.Errorf("a rejected request changed the services: %v", got)
+				}
+				return
+			}
+			if got := plans(h); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("plans = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

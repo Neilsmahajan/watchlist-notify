@@ -245,12 +245,12 @@ func (s *Server) listUserServicesHandler(c *gin.Context) {
 
 // updateUserServicesHandler godoc
 // @Summary Update streaming service subscriptions
-// @Description Add, remove, or toggle streaming service subscriptions for the authenticated user
+// @Description Add, remove, or toggle streaming service subscriptions for the authenticated user, and declare per service whether the user's plan plays ads. plans entries are {code, plan} with plan "ads" (my plan has ads) or "" (no ads); the service must be one the user has after the add/remove/toggle changes, and "ads" is refused for free, ad-supported services (Pluto TV, Tubi, ...), which always have ads.
 // @Tags Services
 // @Security BearerAuth
 // @Accept json
 // @Produce json
-// @Param body body object{add=[]string,remove=[]string,toggle=[]object{code=string,active=bool}} true "Service subscription changes"
+// @Param body body object{add=[]string,remove=[]string,toggle=[]object{code=string,active=bool},plans=[]object{code=string,plan=string}} true "Service subscription changes"
 // @Success 200 {object} models.User "Updated user profile with services"
 // @Failure 400 {object} ErrorResponse "Invalid request body or service codes"
 // @Failure 401 {object} ErrorResponse "Unauthorized"
@@ -267,10 +267,16 @@ func (s *Server) updateUserServicesHandler(c *gin.Context) {
 		Active bool   `json:"active" binding:"required"` // true to add/activate, false to remove/deactivate
 	}
 
+	type planChange struct {
+		Code string `json:"code"`
+		Plan string `json:"plan"` // "ads" or ""
+	}
+
 	var body struct {
-		Add    []string `json:"add"`
-		Remove []string `json:"remove"`
-		Toggle []toggle `json:"toggle"`
+		Add    []string     `json:"add"`
+		Remove []string     `json:"remove"`
+		Toggle []toggle     `json:"toggle"`
+		Plans  []planChange `json:"plans"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		jsonError(c, http.StatusBadRequest, "invalid body")
@@ -313,7 +319,24 @@ func (s *Server) updateUserServicesHandler(c *gin.Context) {
 			delete(toAdd, code)
 		}
 	}
-	if len(toAdd) == 0 && len(toRemove) == 0 {
+	plans := map[string]string{}
+	for _, pc := range body.Plans {
+		code := strings.ToLower(pc.Code)
+		if !validCodes[code] {
+			jsonError(c, http.StatusBadRequest, "invalid service code in plans: "+code)
+			return
+		}
+		if pc.Plan != "" && pc.Plan != models.PlanAds {
+			jsonError(c, http.StatusBadRequest, "invalid plan for "+code+"; must be \"ads\" or \"\"")
+			return
+		}
+		if pc.Plan == models.PlanAds && models.ServiceAccessFor(code) != models.ServiceAccessSubscription {
+			jsonError(c, http.StatusBadRequest, code+" is free with ads; it has no plan to mark")
+			return
+		}
+		plans[code] = pc.Plan
+	}
+	if len(toAdd) == 0 && len(toRemove) == 0 && len(plans) == 0 {
 		jsonError(c, http.StatusBadRequest, "no changes requested")
 		return
 	}
@@ -344,6 +367,17 @@ func (s *Server) updateUserServicesHandler(c *gin.Context) {
 			existing[code] = es
 		}
 		// If not already present, no-op; we don't create new inactive entries on remove
+	}
+	// Apply plans last, so a request can add a service and mark its plan in
+	// one go. Only a service the user has can carry a plan.
+	for code, plan := range plans {
+		es, ok := existing[code]
+		if !ok || !es.Active {
+			jsonError(c, http.StatusBadRequest, "plan set for a service the user does not have: "+code)
+			return
+		}
+		es.Plan = plan
+		existing[code] = es
 	}
 	// Build slice back preserving all entries
 	newServices := make([]models.ServiceSubscription, 0, len(existing))

@@ -23,7 +23,11 @@ async function wallPosters(): Promise<WallPoster[]> {
   return fromDemo.length >= 16 ? fromDemo : SAMPLE_POSTERS;
 }
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getSessionUser();
   if (!user) {
     return <Landing wall={await wallPosters()} />;
@@ -36,5 +40,9 @@ export default async function Home() {
     return <Landing wall={await wallPosters()} />;
   }
 
-  return <Dashboard user={user} token={access.token} />;
+  // The "Ready to watch" shelf's No ads toggle lives in the address (?no_ads=1).
+  const { no_ads: noAdsParam } = await searchParams;
+  const noAds = (Array.isArray(noAdsParam) ? noAdsParam[0] : noAdsParam) === "1";
+
+  return <Dashboard user={user} token={access.token} noAds={noAds} />;
 }

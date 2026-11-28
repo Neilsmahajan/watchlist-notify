@@ -7,6 +7,12 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
+// PlanAds is the ServiceSubscription.Plan of a service whose plan the user
+// says plays ads. An empty plan means the user has not said, which counts as
+// no ads: the user opts in to the label because no streaming service tells us
+// which tier someone pays for.
+const PlanAds = "ads"
+
 type ServiceSubscription struct {
 	Code    string    `bson:"code" json:"code"` // e.g. "netflix"
 	AddedAt time.Time `bson:"added_at" json:"added_at"`
@@ -105,6 +111,18 @@ func (u *User) ActiveServiceCodes() map[string]bool {
 		}
 	}
 	return active
+}
+
+// AdPlanCodes returns the codes of the user's active services whose plan the
+// user marked as having ads.
+func (u *User) AdPlanCodes() map[string]bool {
+	ads := make(map[string]bool)
+	for _, svc := range u.Services {
+		if svc.Active && svc.Plan == PlanAds {
+			ads[strings.ToLower(svc.Code)] = true
+		}
+	}
+	return ads
 }
 
 // RegionOr returns the user's region, or fallback when it is unset or invalid.

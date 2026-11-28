@@ -16,6 +16,7 @@ const ALLOWED = [
   "type",
   "service",
   "available",
+  "no_ads",
   "search",
   "sort",
   "limit",

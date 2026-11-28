@@ -299,6 +299,12 @@ func parseDemoListOptions(c *gin.Context) (watchlist.Options, bool) {
 		jsonError(c, http.StatusBadRequest, "invalid available filter")
 		return opts, false
 	}
+	if noAds, ok := parseOptionalBool(q.Get("no_ads")); !ok {
+		jsonError(c, http.StatusBadRequest, "invalid no_ads filter")
+		return opts, false
+	} else if noAds != nil {
+		opts.AdFree = *noAds
+	}
 	return opts, true
 }
 

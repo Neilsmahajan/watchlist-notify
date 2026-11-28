@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import ServiceLogo from "@/components/ServiceLogo";
 import { cx } from "@/components/ui";
+import NoAdsToggle from "@/components/watchlist/NoAdsToggle";
 import { IconChevronDown, IconClose, IconSearch } from "@/components/icons";
 import { serviceName, type ServiceNames } from "@/lib/services";
 import { SORTS, type Filters, type SortKey } from "@/lib/watchlist/query";
@@ -133,6 +134,12 @@ export default function FilterBar({ filters, facets, names, mine, onChange }: Fi
               <span className="slate opacity-70">{facets.available}</span>
             )}
           </button>
+
+          <NoAdsToggle
+            pressed={filters.noAds}
+            onChange={(noAds) => onChange({ ...filters, noAds })}
+            count={facets?.ad_free}
+          />
 
           <div role="group" aria-label="Status" className={SEGMENT}>
             <SegmentButton

@@ -59,6 +59,9 @@ type ProviderInfo struct {
 	LogoPath string   `json:"logo_path,omitempty"`
 	Link     string   `json:"link,omitempty"`
 	Access   []string `json:"access"`
+	// AdFree is true when the user's plan on this service plays the title
+	// without ads.
+	AdFree bool `json:"ad_free"`
 }
 
 // resolveRegion picks the region for an availability lookup:
@@ -149,6 +152,7 @@ func providerInfos(av *watchlist.Availability) []ProviderInfo {
 			LogoPath: p.LogoPath,
 			Link:     av.Link,
 			Access:   p.Access,
+			AdFree:   p.AdFree,
 		})
 	}
 	return infos
@@ -188,7 +192,7 @@ func (s *Server) availabilityHandler(c *gin.Context) {
 	}
 	region := s.resolveRegion(c, user)
 	ref := models.TitleRef{MediaType: typ, TMDbID: id}
-	active := user.ActiveServiceCodes()
+	active, adPlans := user.ActiveServiceCodes(), user.AdPlanCodes()
 
 	// One deadline for the whole lookup: the store read and, for a title that
 	// is not stored, the TMDb fetch with its retries.
@@ -254,7 +258,7 @@ func (s *Server) availabilityHandler(c *gin.Context) {
 	// A title TMDb does not have is reported as available nowhere.
 	var view *watchlist.Availability
 	if found {
-		view = watchlist.BuildAvailability(snap, region, active)
+		view = watchlist.BuildAvailability(snap, region, active, adPlans)
 	} else {
 		view = &watchlist.Availability{Region: region}
 	}
@@ -330,12 +334,12 @@ func (s *Server) batchAvailabilityHandler(c *gin.Context) {
 		return
 	}
 
-	active := user.ActiveServiceCodes()
+	active, adPlans := user.ActiveServiceCodes(), user.AdPlanCodes()
 	results := make(map[string]AvailabilityItemResponse, len(refs))
 	for _, ref := range refs {
 		view := &watchlist.Availability{Region: region}
 		if snap, ok := snapshots[ref.Key()]; ok {
-			view = watchlist.BuildAvailability(snap, region, active)
+			view = watchlist.BuildAvailability(snap, region, active, adPlans)
 		}
 		results[batchKey(ref)] = AvailabilityItemResponse{
 			Providers:             providerInfos(view),

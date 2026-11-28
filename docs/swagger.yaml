@@ -182,6 +182,11 @@ definitions:
     type: object
   github_com_neilsmahajan_watchlist-notify_internal_watchlist.Availability:
     properties:
+      ad_free:
+        description: |-
+          AdFree is true when at least one of Providers plays the title without
+          ads on the user's plan.
+        type: boolean
       checked_at:
         type: string
       elsewhere:
@@ -204,6 +209,11 @@ definitions:
     type: object
   github_com_neilsmahajan_watchlist-notify_internal_watchlist.Facets:
     properties:
+      ad_free:
+        description: |-
+          AdFree counts the items one of the user's services plays without ads.
+          Like Available it ignores the service and availability filters.
+        type: integer
       available:
         description: |-
           Available and Unavailable split the same items by whether one of the
@@ -289,6 +299,11 @@ definitions:
         items:
           type: string
         type: array
+      ad_free:
+        description: |-
+          AdFree is meaningful only in Availability.Providers: the user's plan
+          on this service plays the title without ads.
+        type: boolean
       code:
         description: Code is our service code; empty for providers we do not model.
         type: string
@@ -460,6 +475,11 @@ definitions:
         items:
           type: string
         type: array
+      ad_free:
+        description: |-
+          AdFree is true when the user's plan on this service plays the title
+          without ads.
+        type: boolean
       code:
         type: string
       link:
@@ -1049,7 +1069,11 @@ paths:
       consumes:
       - application/json
       description: Add, remove, or toggle streaming service subscriptions for the
-        authenticated user
+        authenticated user, and declare per service whether the user's plan plays
+        ads. plans entries are {code, plan} with plan "ads" (my plan has ads) or ""
+        (no ads); the service must be one the user has after the add/remove/toggle
+        changes, and "ads" is refused for free, ad-supported services (Pluto TV, Tubi,
+        ...), which always have ads.
       parameters:
       - description: Service subscription changes
         in: body
@@ -1060,6 +1084,15 @@ paths:
             add:
               items:
                 type: string
+              type: array
+            plans:
+              items:
+                properties:
+                  code:
+                    type: string
+                  plan:
+                    type: string
+                type: object
               type: array
             remove:
               items:
@@ -1152,7 +1185,8 @@ paths:
           schema:
             $ref: '#/definitions/internal_server.ErrorResponse'
         "504":
-          description: The model did not answer in time, or too little time was left to ask it
+          description: The model did not answer in time, or too little time was left
+            to ask it
           schema:
             $ref: '#/definitions/internal_server.ErrorResponse'
       security:
@@ -1282,6 +1316,11 @@ paths:
           of the user's active services
         in: query
         name: available
+        type: boolean
+      - description: Keep only items that one of the user's services plays without
+          ads, given the plans the user declared (see PATCH /api/me/services)
+        in: query
+        name: no_ads
         type: boolean
       - default: -added_at
         description: 'Sort field (prefix with - for descending): added_at, title,

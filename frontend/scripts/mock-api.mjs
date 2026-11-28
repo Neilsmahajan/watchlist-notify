@@ -114,14 +114,21 @@ function offers(fixture) {
   return { streaming, stores };
 }
 
-function buildAvailability(fixture, active) {
+function buildAvailability(fixture, active, adPlans = new Set()) {
   const { streaming, stores } = offers(fixture);
   const providers = [];
   const elsewhere = [];
   for (const code of streaming) {
     const service = BY_CODE.get(code);
     const entry = { code, name: service.name, logo_path: service.logo_path, access: [service.access] };
-    (active.has(code) ? providers : elsewhere).push(entry);
+    if (active.has(code)) {
+      // Ad-free: a paid service whose plan the user has not marked as having ads.
+      entry.ad_free = service.access === "subscription" && !adPlans.has(code);
+      providers.push(entry);
+    } else {
+      entry.ad_free = false;
+      elsewhere.push(entry);
+    }
   }
   for (const store of stores) {
     elsewhere.push({ ...store, access: ["rent", "buy"] });
@@ -133,6 +140,7 @@ function buildAvailability(fixture, active) {
     link: `https://www.themoviedb.org/${kind}/${fixture.tmdb_id}/watch?locale=US`,
     providers,
     elsewhere,
+    ad_free: providers.some((p) => p.ad_free),
   };
 }
 
@@ -159,7 +167,7 @@ function makeItems(userId) {
   });
 }
 
-function makeAccount({ email, name, services, empty }) {
+function makeAccount({ email, name, services, adPlans = [], empty }) {
   const id = objectId(email);
   return {
     user: {
@@ -173,6 +181,8 @@ function makeAccount({ email, name, services, empty }) {
         : services.map((code) => ({
             code,
             active: true,
+            // Some plans have ads, so the No ads filter has something to cut.
+            ...(adPlans.includes(code) ? { plan: "ads" } : {}),
             added_at: new Date(NOW - 90 * 24 * HOUR).toISOString(),
           })),
       preferences: {
@@ -188,21 +198,25 @@ function makeAccount({ email, name, services, empty }) {
   };
 }
 
-const demo = makeAccount({ email: "demo@watchlistnotify.com", name: "Demo", services: DEMO_SERVICES });
+const demo = makeAccount({ email: "demo@watchlistnotify.com", name: "Demo", services: DEMO_SERVICES, adPlans: ["hulu"] });
 const viewer = makeAccount({
   email: "viewer@example.com",
   name: "Sam Viewer",
   services: ["netflix", "max", "hulu", "apple_tv_plus", "tubi"],
+  adPlans: ["hulu"],
   empty: Boolean(process.env.MOCK_EMPTY),
 });
+
+const adPlanCodes = (user) =>
+  new Set((user.services || []).filter((s) => s.active && s.plan === "ads").map((s) => s.code));
 
 const activeCodes = (user) =>
   new Set((user.services || []).filter((s) => s.active).map((s) => s.code));
 
-function view(item, active) {
+function view(item, active, adPlans) {
   const { fixture, ...rest } = item;
   if (!fixture) return { ...rest, availability: null };
-  const availability = buildAvailability(fixture, active);
+  const availability = buildAvailability(fixture, active, adPlans);
   return {
     ...rest,
     poster_path: fixture.poster_path,
@@ -215,6 +229,7 @@ function view(item, active) {
   };
 }
 
+const isAdFree = (row) => Boolean(row.availability && row.availability.ad_free);
 const isAvailable = (row) => Boolean(row.availability && row.availability.providers.length);
 
 function sortRows(rows, key) {
@@ -256,6 +271,8 @@ function list(account, query, { maxLimit, zeroMeansAll }) {
   for (const code of services) if (!BY_CODE.has(code)) return bad(`invalid service: ${code}`);
   const availableParam = query.get("available");
   if (availableParam && !["true", "false"].includes(availableParam)) return bad("invalid available");
+  const noAdsParam = query.get("no_ads");
+  if (noAdsParam && !["true", "false"].includes(noAdsParam)) return bad("invalid no_ads filter");
 
   let limit = 20;
   if (query.has("limit")) {
@@ -268,20 +285,24 @@ function list(account, query, { maxLimit, zeroMeansAll }) {
   if (!Number.isInteger(offset) || offset < 0) return bad("invalid offset");
 
   const active = activeCodes(account.user);
+  const adPlans = adPlanCodes(account.user);
   let rows = account.items
-    .map((item) => view(item, active))
+    .map((item) => view(item, active, adPlans))
     .filter((r) => (!type || r.type === type) && (!search || r.title.toLowerCase().includes(search)));
 
-  const facets = { services: {}, available: 0, unavailable: 0, status: {} };
+  const facets = { services: {}, available: 0, unavailable: 0, ad_free: 0, status: {} };
   for (const r of rows) facets.status[r.status] = (facets.status[r.status] || 0) + 1;
   if (status) rows = rows.filter((r) => r.status === status);
   for (const r of rows) {
     for (const code of r.services || []) facets.services[code] = (facets.services[code] || 0) + 1;
     if (isAvailable(r)) facets.available++;
     else facets.unavailable++;
+    if (isAdFree(r)) facets.ad_free++;
   }
   if (services.length) rows = rows.filter((r) => services.some((code) => r.services?.has(code)));
   if (availableParam) rows = rows.filter((r) => isAvailable(r) === (availableParam === "true"));
+
+  if (noAdsParam === "true") rows = rows.filter(isAdFree);
 
   sortRows(rows, query.get("sort") || "-added_at");
   const total = rows.length;
@@ -305,8 +326,15 @@ function list(account, query, { maxLimit, zeroMeansAll }) {
 
 function serviceList(user) {
   const active = activeCodes(user);
+  const adPlans = adPlanCodes(user);
   return {
-    services: CATALOG.map(({ code, name, access }) => ({ code, name, access, active: active.has(code) })),
+    services: CATALOG.map(({ code, name, access }) => ({
+      code,
+      name,
+      access,
+      active: active.has(code),
+      ...(adPlans.has(code) ? { plan: "ads" } : {}),
+    })),
   };
 }
 
@@ -514,13 +542,27 @@ async function route(req, url) {
   if (pathname === "/api/me/services" && method === "GET") return { status: 200, body: serviceList(me) };
   if (pathname === "/api/me/services" && method === "PATCH") {
     const { json } = await readBody(req);
-    const toggles = json?.toggle;
-    if (!Array.isArray(toggles) || !toggles.length) return { status: 400, body: { error: "no changes requested" } };
+    const toggles = json?.toggle ?? [];
+    const plans = json?.plans ?? [];
+    if (!Array.isArray(toggles) || !Array.isArray(plans) || !(toggles.length || plans.length)) {
+      return { status: 400, body: { error: "no changes requested" } };
+    }
     for (const { code, active } of toggles) {
       if (!BY_CODE.has(code)) return { status: 400, body: { error: `invalid service code in toggle: ${code}` } };
       const existing = me.services.find((s) => s.code === code);
       if (existing) existing.active = Boolean(active);
       else me.services.push({ code, active: Boolean(active), added_at: new Date().toISOString() });
+    }
+    for (const { code, plan } of plans) {
+      if (!BY_CODE.has(code)) return { status: 400, body: { error: `invalid service code in plans: ${code}` } };
+      if (plan !== "" && plan !== "ads") return { status: 400, body: { error: `invalid plan for ${code}; must be "ads" or ""` } };
+      const existing = me.services.find((s) => s.code === code);
+      if (!existing || !existing.active) return { status: 400, body: { error: `plan set for a service the user does not have: ${code}` } };
+      if (plan === "ads" && BY_CODE.get(code).access !== "subscription") {
+        return { status: 400, body: { error: `${code} is free with ads; it has no plan to mark` } };
+      }
+      if (plan) existing.plan = plan;
+      else delete existing.plan;
     }
     return { status: 200, body: userView() };
   }
@@ -614,7 +656,7 @@ async function route(req, url) {
   if (availabilityMatch && method === "GET") {
     const kind = searchParams.get("type") === "tv" ? "show" : "movie";
     const fixture = fixtures.find((f) => f.type === kind && f.tmdb_id === Number(availabilityMatch[1]));
-    const availability = fixture ? buildAvailability(fixture, activeCodes(me)) : { providers: [] };
+    const availability = fixture ? buildAvailability(fixture, activeCodes(me), adPlanCodes(me)) : { providers: [] };
     return { status: 200, body: { region: "US", providers: availability.providers, unmatched_user_services: [] } };
   }
 
