@@ -1,10 +1,11 @@
 // Command worker runs the scheduled background tasks. It is deployed as a
 // Cloud Run job and triggered once a day.
 //
-//	worker                      # refresh, then imdb, then digest (dry run)
+//	worker                      # refresh, imdb, ratings, then digest (dry run)
 //	WORKER_TASKS=refresh worker # only refresh stored availability
 //	worker -tasks digest        # only the digest
 //	IMDB_SYNC_MODE=dry-run worker -tasks imdb # plan the IMDb syncs, write nothing
+//	IMDB_SYNC_MODE=dry-run worker -tasks ratings # plan the ratings syncs, write nothing
 //
 // See README.md next to this file for the environment it reads.
 package main
@@ -29,6 +30,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/notifications"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/tmdb"
+	"github.com/neilsmahajan/watchlist-notify/internal/ratingsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/worker"
 )
 
@@ -42,7 +44,7 @@ func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	tasksFlag := flag.String("tasks", "", "comma-separated tasks to run (overrides WORKER_TASKS); default: refresh,imdb,digest")
+	tasksFlag := flag.String("tasks", "", "comma-separated tasks to run (overrides WORKER_TASKS); default: refresh,imdb,ratings,digest")
 	flag.Parse()
 
 	spec := os.Getenv("WORKER_TASKS")
@@ -65,6 +67,7 @@ func run() int {
 	factories := map[string]worker.Factory{
 		worker.TaskRefresh: func() (worker.Task, error) { return newRefreshTask(db, logger) },
 		worker.TaskIMDb:    func() (worker.Task, error) { return newIMDbTask(db, logger) },
+		worker.TaskRatings: func() (worker.Task, error) { return newRatingsTask(db, logger) },
 		worker.TaskDigest:  func() (worker.Task, error) { return newDigestTask(db, logger) },
 	}
 	if err := worker.Run(ctx, logger, tasks, factories); err != nil {
@@ -92,6 +95,7 @@ func newRefreshTask(db database.Service, logger *slog.Logger) (worker.Task, erro
 	return &worker.RefreshTask{
 		Store:         db,
 		Refresher:     availability.NewRefresher(client, db, logger, availability.WithMinAge(minAge)),
+		Rated:         db,
 		DefaultRegion: database.DefaultRegion(),
 		Logger:        logger,
 	}, nil
@@ -140,6 +144,36 @@ func newIMDbTask(db database.Service, logger *slog.Logger) (worker.Task, error) 
 		Store:         db,
 		Fetcher:       imdb.New(),
 		Syncer:        imdbsync.New(db, client),
+		Baselines:     availability.NewRefresher(client, db, logger),
+		DefaultRegion: database.DefaultRegion(),
+		DryRun:        dryRun,
+		Logger:        logger,
+	}, nil
+}
+
+// newRatingsTask builds the task that reads linked IMDb ratings. It follows
+// IMDB_SYNC_MODE: a dry run of the IMDb list sync is a dry run of this too.
+func newRatingsTask(db database.Service, logger *slog.Logger) (worker.Task, error) {
+	dryRun, err := worker.ParseIMDbSyncMode(os.Getenv("IMDB_SYNC_MODE"))
+	if err != nil {
+		return nil, err
+	}
+	apiKey := strings.TrimSpace(os.Getenv("TMDB_API_KEY"))
+	if apiKey == "" {
+		return nil, errors.New("TMDB_API_KEY is not set")
+	}
+	client, err := tmdb.New(apiKey)
+	if err != nil {
+		return nil, err
+	}
+	mode := "apply"
+	if dryRun {
+		mode = "dry-run"
+	}
+	logger.Info("ratings configured", "mode", mode, "min_gap", worker.RatingsSyncMinGap.String())
+	return &worker.RatingsTask{
+		Store:         db,
+		Syncer:        ratingsync.New(db, imdb.New(), imdbsync.New(db, client)),
 		Baselines:     availability.NewRefresher(client, db, logger),
 		DefaultRegion: database.DefaultRegion(),
 		DryRun:        dryRun,

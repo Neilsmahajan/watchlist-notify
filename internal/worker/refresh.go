@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/neilsmahajan/watchlist-notify/internal/availability"
 	"github.com/neilsmahajan/watchlist-notify/internal/models"
@@ -21,13 +22,32 @@ type TitleRefresher interface {
 	RefreshAll(ctx context.Context, refs []models.TitleRef, regions []string) (availability.Summary, error)
 }
 
+// RatedTitleStore lists the titles users rated on IMDb.
+type RatedTitleStore interface {
+	DistinctRatedTitles(ctx context.Context) ([]models.TitleRef, error)
+}
+
+// ratedRefreshBudget bounds the refresh of rated titles that are on no
+// watchlist (see budget.go). It runs after the watchlist refresh, so it can
+// never hold that back. Titles it does not get to keep their stored
+// availability and are still due on the next run. One TMDb call per title,
+// 8 in flight, covers a few thousand titles in that time; titles checked
+// within the refresher's minimum age (20 h) cost nothing.
+const ratedRefreshBudget = 3 * time.Minute
+
 // RefreshTask refreshes stored availability for every title on any watchlist,
-// in every region a user is in.
+// in every region a user is in, and then for the titles users rated on IMDb
+// that are on no watchlist.
 type RefreshTask struct {
-	Store         RefreshStore
-	Refresher     TitleRefresher
+	Store     RefreshStore
+	Refresher TitleRefresher
+	// Rated may be nil: rated titles are then not refreshed.
+	Rated         RatedTitleStore
 	DefaultRegion string
 	Logger        *slog.Logger
+	// RatedBudget bounds the rated titles' refresh; zero means
+	// ratedRefreshBudget.
+	RatedBudget time.Duration
 }
 
 // Run refreshes all titles and logs a summary. Individual titles may fail;
@@ -83,5 +103,59 @@ func (t *RefreshTask) Run(ctx context.Context) error {
 		}
 		return errors.New("refresh: no title could be refreshed")
 	}
+	t.refreshRated(ctx, logger, refs, regions)
 	return nil
+}
+
+// refreshRated refreshes the rated titles that are on no watchlist, within
+// its budget. Rated titles get availability for the Rewatch shelf; changes
+// to them are recorded like any other, and only reach a digest if someone
+// has the title on their watchlist. Its failures are logged and never fail
+// the task.
+func (t *RefreshTask) refreshRated(ctx context.Context, logger *slog.Logger, watchlist []models.TitleRef, regions []string) {
+	if t.Rated == nil || ctx.Err() != nil {
+		return
+	}
+	budget := t.RatedBudget
+	if budget <= 0 {
+		budget = ratedRefreshBudget
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	rated, err := t.Rated.DistinctRatedTitles(ctx)
+	if err != nil {
+		logger.Warn("refresh: rated titles could not be listed", "error", err.Error())
+		return
+	}
+	done := make(map[string]bool, len(watchlist))
+	for _, ref := range watchlist {
+		done[ref.Key()] = true
+	}
+	var refs []models.TitleRef
+	for _, ref := range rated {
+		if !done[ref.Key()] {
+			done[ref.Key()] = true
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	sum, err := t.Refresher.RefreshAll(ctx, refs, regions)
+	if err != nil {
+		logger.Warn("refresh: rated titles not refreshed", "error", err.Error())
+		return
+	}
+	logger.Info("refresh summary (rated titles)",
+		"titles", sum.Titles,
+		"fresh", sum.Fresh,
+		"refreshed", sum.Refreshed,
+		"baselines", sum.Baselines,
+		"changed", sum.Changed,
+		"not_found", sum.NotFound,
+		"failures", sum.Failed,
+		"skipped", sum.Skipped,
+		"duration_ms", sum.Duration.Milliseconds(),
+	)
 }

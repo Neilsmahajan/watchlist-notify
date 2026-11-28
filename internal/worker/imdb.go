@@ -22,11 +22,9 @@ import (
 // a few hours still syncs everyone.
 const IMDbSyncMinGap = 20 * time.Hour
 
-// Time. The job runs its tasks one after another (refresh, imdb, digest) and
-// Cloud Run kills the whole job at its task timeout, so this task must not
-// take the time the digest needs.
-//
-// The longest this task can run:
+// Time. The job runs its tasks one after another (refresh, imdb, ratings,
+// digest) and Cloud Run kills the whole job at its task timeout, so this task
+// must not take the time the others need. The longest it can run:
 //
 //	240 s  imdbTaskBudget: the last user is started just before it is up
 //	  2 s  imdbPause before that user
@@ -36,23 +34,8 @@ const IMDbSyncMinGap = 20 * time.Hour
 //	-----
 //	422 s  imdbWorstCase, about 7 minutes
 //
-// The job is deployed with a task timeout of 1800 s (JobTaskTimeout, set in
-// scripts/release-worker.sh). That leaves 1378 s, about 23 minutes, for the
-// refresh before this task and the digest after it; the refresh takes a
-// couple of minutes today. With the 540 s the job had before, a slow refresh
-// and a worst-case sync left the digest nothing. A test checks that the
-// script and these numbers still agree.
-const (
-	// JobTaskTimeout is the Cloud Run task timeout the worker job is
-	// deployed with. scripts/release-worker.sh sets it; this constant only
-	// states it, for the sums above and the test that checks them.
-	JobTaskTimeout = 30 * time.Minute
-	// imdbWorstCase is the longest the task can run (see above).
-	imdbWorstCase = imdbTaskBudget + imdbPause + imdbUserTimeout + imdbWriteTimeout + imdbBaselineBudget
-	// jobTimeLeftForOthers is the least the refresh and the digest must be
-	// left with, together, when this task takes as long as it can.
-	jobTimeLeftForOthers = 20 * time.Minute
-)
+// budget.go adds up the whole job.
+const imdbWorstCase = imdbTaskBudget + imdbPause + imdbUserTimeout + imdbWriteTimeout + imdbBaselineBudget
 
 const (
 	// imdbTaskBudget is how long a run keeps starting new users. Users it
@@ -368,10 +351,21 @@ func (t *IMDbTask) syncUser(ctx context.Context, user *models.User, claimedAt ti
 // items show it straight away and the next refresh has something to compare
 // against. Best effort: what does not fit is picked up by the refresh.
 func (t *IMDbTask) storeBaselines(ctx context.Context, logger *slog.Logger, byRegion map[string][]models.TitleRef) {
-	if t.Baselines == nil || len(byRegion) == 0 || ctx.Err() != nil {
+	storeBaselines(ctx, logger, "imdb", t.Store, t.Baselines, byRegion, imdbBaselineBudget)
+}
+
+// TitleGetter loads stored titles; database.Service does.
+type TitleGetter interface {
+	GetTitles(ctx context.Context, keys []string, regions []string) (map[string]*models.Title, error)
+}
+
+// storeBaselines stores availability for titles that may have none yet, per
+// region, within budget. Best effort: it logs and moves on.
+func storeBaselines(ctx context.Context, logger *slog.Logger, task string, store TitleGetter, baselines BaselineStorer, byRegion map[string][]models.TitleRef, budget time.Duration) {
+	if baselines == nil || len(byRegion) == 0 || ctx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, imdbBaselineBudget)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
 	for region, refs := range byRegion {
@@ -385,13 +379,13 @@ func (t *IMDbTask) storeBaselines(ctx context.Context, logger *slog.Logger, byRe
 				keys = append(keys, ref.Key())
 			}
 		}
-		stored, err := t.Store.GetTitles(ctx, keys, []string{region})
+		stored, err := store.GetTitles(ctx, keys, []string{region})
 		if err != nil {
-			logger.Warn("imdb: loading titles before baselines failed", "region", region, "error", err.Error())
+			logger.Warn(task+": loading titles before baselines failed", "region", region, "error", err.Error())
 			continue
 		}
-		resolved := t.Baselines.Ensure(ctx, distinct, stored, region)
-		logger.Info("imdb: baselines stored", "region", region, "titles", len(distinct), "resolved", len(resolved))
+		resolved := baselines.Ensure(ctx, distinct, stored, region)
+		logger.Info(task+": baselines stored", "region", region, "titles", len(distinct), "resolved", len(resolved))
 	}
 }
 
