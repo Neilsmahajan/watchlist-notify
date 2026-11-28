@@ -478,6 +478,134 @@
                 }
             }
         },
+        "/api/me/imdb/ratings": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Links the user's public IMDb ratings (by user ID, ur…, or a URL containing one) for the Rewatch shelf. The ratings are read now: the titles the user rated and their own score (1-10) and date for each. Films and series are stored, in a collection of their own (the watchlist is never touched); episodes, games and other kinds of title are counted as skipped. Titles are matched to TMDb, highest score first, within the time the request has; the daily sync matches the rest and keeps the ratings in step once a day from then on. A rating is removed only after two complete daily reads at least 12 hours apart no longer had it. IMDb does not permit public or commercial use of its data, so this is strictly opt-in and stores only the user's own scores and dates against IMDb title IDs; everything else comes from TMDb. A link request within 60 seconds of a read of the user's ratings (by an earlier request or by the daily sync) is refused with 429. Linking another IMDb user deletes the ratings stored for the previous one first.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Link public IMDb ratings",
+                "parameters": [
+                    {
+                        "description": "The IMDb user ID or URL",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.IMDbRatingsLinkRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The stored link and what the first read did",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.IMDbRatingsLinkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Not an IMDb user ID or URL; or more than 5000 ratings",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The user's ratings are not public on IMDb",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "The ratings were read less than 60 seconds ago",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before trying again"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "The link could not be stored",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "IMDb could not be reached",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "IMDb ratings are not configured on this server",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stops reading the user's IMDb ratings and deletes every rating stored for them. Unlinking when nothing is linked also succeeds, and deletes any rating left behind. Within 60 seconds of a read of the user's ratings (by a link request or the daily sync) the answer is 429 with Retry-After and nothing is changed. On a 500 send the request again: the link may already be gone, but the stored ratings are not.",
+                "tags": [
+                    "Users"
+                ],
+                "summary": "Unlink IMDb ratings",
+                "responses": {
+                    "204": {
+                        "description": "Unlinked, and the stored ratings deleted"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "The ratings were read less than a minute ago; still linked",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before trying again"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "The link or the ratings could not be removed; try again",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/me/notifications/test": {
             "post": {
                 "security": [
@@ -751,6 +879,90 @@
                     },
                     "500": {
                         "description": "Failed to update services",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/ratings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The titles the user rated on IMDb (see PUT /api/me/imdb/ratings), with their own score and when they gave it, TMDb's metadata and streaming availability in the user's region. Ratings not matched to a TMDb title are not listed; meta counts them. Empty, with linked false, when no ratings are linked. Facets count the shelf per service and by availability, ignoring the service and availability filters.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Ratings"
+                ],
+                "summary": "List rated titles (Rewatch shelf)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Number of titles to return (0 for all, max 1000)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Number of titles to skip",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keep titles streaming on any of these service codes, comma-separated (service is accepted too)",
+                        "name": "services",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "true keeps only titles streaming on one of the user's active services",
+                        "name": "available",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "default": "-score",
+                        "description": "-score (the user's score, default), score, -rating, rating (TMDb's), -rated_at, rated_at, title",
+                        "name": "sort",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Rated titles with pagination metadata and facets",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.RatingsListResponse"
+                        },
+                        "headers": {
+                            "Server-Timing": {
+                                "type": "string",
+                                "description": "db, tmdb and total durations in milliseconds"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameters",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to fetch ratings",
                         "schema": {
                             "$ref": "#/definitions/internal_server.ErrorResponse"
                         }
@@ -1430,6 +1642,55 @@
                 }
             }
         },
+        "github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink": {
+            "type": "object",
+            "properties": {
+                "imdb_user_id": {
+                    "description": "IMDbUserID is the IMDb user whose ratings are read (ur…).",
+                    "type": "string"
+                },
+                "last_attempt_at": {
+                    "description": "LastAttemptAt is when the ratings were last read, successfully or not.",
+                    "type": "string"
+                },
+                "last_error": {
+                    "description": "LastError is one of the RatingsErr codes, for a client to explain.",
+                    "type": "string"
+                },
+                "last_status": {
+                    "description": "LastStatus is IMDbStatusOK, IMDbStatusPartial, IMDbStatusFailed or\nIMDbStatusNotFound (the ratings are private).",
+                    "type": "string"
+                },
+                "last_synced_at": {
+                    "description": "LastSyncedAt is when they were last read completely.",
+                    "type": "string"
+                },
+                "linked_at": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "skipped": {
+                    "description": "Skipped counts rated titles that are neither a film nor a series\n(episodes, games, podcasts, …). They are not stored.",
+                    "type": "integer"
+                },
+                "stored": {
+                    "description": "Stored counts the user's stored ratings after the last run. Of them,\nMatched are linked to a TMDb title, Unmatched are titles TMDb has no\nfilm or show for, and Pending have not been looked up yet.",
+                    "type": "integer"
+                },
+                "total": {
+                    "description": "Total is the number of ratings IMDb reported.",
+                    "type": "integer"
+                },
+                "unmatched": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_neilsmahajan_watchlist-notify_internal_models.IMDbSync": {
             "type": "object",
             "properties": {
@@ -1521,6 +1782,14 @@
                 },
                 "id": {
                     "type": "string"
+                },
+                "imdb_ratings": {
+                    "description": "IMDbRatings is present while the user has their IMDb ratings linked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink"
+                        }
+                    ]
                 },
                 "imdb_sync": {
                     "description": "IMDbSync is present while the user has a public IMDb list linked.",
@@ -1819,6 +2088,84 @@
                 }
             }
         },
+        "github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "type": "integer"
+                },
+                "services": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "unavailable": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedItem": {
+            "type": "object",
+            "properties": {
+                "availability": {
+                    "description": "Availability is null while the title has no stored snapshot.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.Availability"
+                        }
+                    ]
+                },
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "imdb_id": {
+                    "type": "string",
+                    "example": "tt0133093"
+                },
+                "media_type": {
+                    "type": "string",
+                    "example": "movie"
+                },
+                "overview": {
+                    "type": "string"
+                },
+                "poster_path": {
+                    "type": "string"
+                },
+                "rated_at": {
+                    "type": "string"
+                },
+                "rating": {
+                    "description": "Rating is TMDb's audience rating, not the user's score.",
+                    "type": "number",
+                    "example": 8.2
+                },
+                "runtime": {
+                    "type": "integer"
+                },
+                "score": {
+                    "type": "integer",
+                    "example": 9
+                },
+                "title": {
+                    "description": "Title and the rest come from TMDb; they are empty until the title's\nmetadata has been fetched.",
+                    "type": "string",
+                    "example": "The Matrix"
+                },
+                "tmdb_id": {
+                    "type": "integer",
+                    "example": 603
+                },
+                "year": {
+                    "type": "integer",
+                    "example": 1999
+                }
+            }
+        },
         "internal_server.AvailabilityItemResponse": {
             "type": "object",
             "properties": {
@@ -1999,6 +2346,64 @@
                 }
             }
         },
+        "internal_server.IMDbRatingsLinkRequest": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "description": "Source is an IMDb user ID (ur…) or an IMDb URL containing one.",
+                    "type": "string",
+                    "example": "https://www.imdb.com/user/ur12345678/ratings"
+                }
+            }
+        },
+        "internal_server.IMDbRatingsLinkResponse": {
+            "type": "object",
+            "properties": {
+                "imdb_ratings": {
+                    "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink"
+                },
+                "result": {
+                    "$ref": "#/definitions/internal_server.IMDbRatingsLinkResult"
+                }
+            }
+        },
+        "internal_server.IMDbRatingsLinkResult": {
+            "type": "object",
+            "properties": {
+                "complete": {
+                    "description": "Complete is true when every rating was read and every title matched\nor found unknown.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "matched": {
+                    "type": "integer",
+                    "example": 330
+                },
+                "pending": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "skipped": {
+                    "description": "Skipped counts ratings of episodes, games and other titles that are\nnot films or series; they are not stored.",
+                    "type": "integer",
+                    "example": 3
+                },
+                "stored": {
+                    "description": "Stored counts the user's stored ratings now; Matched of them are on\nthe shelf, Unmatched are titles TMDb does not know, and Pending are\nstill to be matched (the daily sync continues).",
+                    "type": "integer",
+                    "example": 341
+                },
+                "total": {
+                    "description": "Total is the number of ratings IMDb reported.",
+                    "type": "integer",
+                    "example": 344
+                },
+                "unmatched": {
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
         "internal_server.MeResponse": {
             "type": "object",
             "properties": {
@@ -2013,6 +2418,14 @@
                 },
                 "id": {
                     "type": "string"
+                },
+                "imdb_ratings": {
+                    "description": "IMDbRatings is present while the user has their IMDb ratings linked.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink"
+                        }
+                    ]
                 },
                 "imdb_sync": {
                     "description": "IMDbSync is present while the user has a public IMDb list linked.",
@@ -2069,6 +2482,57 @@
                 },
                 "name": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_server.RatingsListMeta": {
+            "type": "object",
+            "properties": {
+                "facets": {
+                    "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "linked": {
+                    "description": "Linked is false when the user has not linked IMDb ratings; the list is\nthen empty.",
+                    "type": "boolean"
+                },
+                "next_offset": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "returned": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "unmatched": {
+                    "description": "Unmatched counts stored ratings of titles TMDb does not know, and\nPending ratings not matched to TMDb yet. Neither is listed.",
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_server.RatingsListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedItem"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/internal_server.RatingsListMeta"
                 }
             }
         },

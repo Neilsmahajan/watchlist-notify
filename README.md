@@ -17,6 +17,7 @@ A watchlist of films and series that is checked every day against the streaming 
 - Checks every title once a day against the streaming services you have. Availability comes from TMDb, which gets it from JustWatch.
 - Sends an email digest of titles that newly arrived on your services.
 - Imports from IMDb: a CSV export, or a public IMDb list you link, which is synced once a day.
+- Reads your public IMDb ratings, if you link them, once a day into a Rewatch shelf: the titles you rated, your score and where they stream now. They are kept apart from the watchlist and never emailed about. (API and worker only so far; the page is not built yet.)
 - Runs an MCP server at `/mcp`, so an AI client such as Claude can read and edit your list after you sign in.
 - Offers a "What should I watch tonight?" picker that asks Claude to choose from your list. It is off unless an Anthropic API key (`ANTHROPIC_API_KEY`) is configured, and its panel is hidden when it is off.
 
@@ -39,7 +40,7 @@ flowchart LR
     Worker --> Postmark["Postmark, email"]
 ```
 
-The frontend's pages are rendered on the server and call the API from there with the signed-in user's Auth0 access token. The API is a Go (Gin) service on Cloud Run. The worker is a separate binary run as a Cloud Run Job, triggered once a day at 09:00 UTC by Cloud Scheduler. In one run it refreshes streaming availability, syncs linked IMDb lists and sends the digest. Data lives in MongoDB Atlas. Redis caches TMDb search results only, and the API runs without it (`REDIS_URL=disabled`).
+The frontend's pages are rendered on the server and call the API from there with the signed-in user's Auth0 access token. The API is a Go (Gin) service on Cloud Run. The worker is a separate binary run as a Cloud Run Job, triggered once a day at 09:00 UTC by Cloud Scheduler. In one run it refreshes streaming availability, syncs linked IMDb lists and ratings and sends the digest. Data lives in MongoDB Atlas. Redis caches TMDb search results only, and the API runs without it (`REDIS_URL=disabled`).
 
 ## Engineering notes
 
@@ -119,7 +120,7 @@ The API image is built and deployed to Cloud Run with [scripts/release.sh](scrip
 ## Notes and limits
 
 - Availability is for the user's region and is as fresh as the daily refresh.
-- IMDb has no public API. The sync reads a public list that the user links, and IMDb's terms restrict automated use. For that reason it is opt-in, reads a list when it is linked and then once a day, and stores only title IDs.
+- IMDb has no public API. The sync reads a public list that the user links, and IMDb's terms restrict automated use. For that reason it is opt-in, reads a list when it is linked and then once a day, and stores only title IDs. Linked ratings follow the same rules and store only the user's own score and date per title ID.
 - The "What should I watch tonight?" picker needs an Anthropic API key and is subject to the daily caps described above.
 
 ## Credits and licence

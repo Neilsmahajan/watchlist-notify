@@ -101,6 +101,9 @@ func (s *Server) routes(cfg routeConfig) (http.Handler, error) {
 	protected.POST("/me/notifications/test", s.testNotificationHandler)
 	protected.PUT("/me/imdb", s.linkIMDbHandler)
 	protected.DELETE("/me/imdb", s.unlinkIMDbHandler)
+	protected.PUT("/me/imdb/ratings", s.linkIMDbRatingsHandler)
+	protected.DELETE("/me/imdb/ratings", s.unlinkIMDbRatingsHandler)
+	protected.GET("/ratings", s.listRatingsHandler)
 
 	protected.POST("/watchlist", s.createWatchlistItemHandler)
 	protected.GET("/watchlist", s.listWatchlistItemsHandler)
