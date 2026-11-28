@@ -10,6 +10,9 @@ import { readError } from "@/lib/watchlist/client";
 import type { Service } from "@/lib/watchlist/types";
 
 // The catalogue of services, each a switch. A change is saved as it is made.
+// A paid service you have also asks whether your plan plays ads, which is what
+// the "No ads" filter goes by: no streaming service tells us which plan you
+// pay for.
 export default function ServicesSection({
   initial,
   initialError,
@@ -69,6 +72,39 @@ export default function ServicesSection({
     }
   };
 
+  // Whether a paid service's plan plays ads. Free services always do.
+  const setPlan = async (service: Service, hasAds: boolean) => {
+    const key = `plan:${service.code}`;
+    if (pending[key]) return;
+    const put = (plan: "ads" | undefined) =>
+      setServices((all) => all.map((s) => (s.code === service.code ? { ...s, plan } : s)));
+    const before = service.plan;
+
+    setPending((p) => ({ ...p, [key]: true }));
+    setError(null);
+    put(hasAds ? "ads" : undefined);
+    try {
+      const response = await fetch("/api/me/services", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plans: [{ code: service.code, plan: hasAds ? "ads" : "" }] }),
+      });
+      if (response.status === 401) return redirectToLogin();
+      if (!response.ok) {
+        throw new Error(await readError(response, `${service.name} could not be updated.`));
+      }
+    } catch (cause) {
+      put(before);
+      setError(cause instanceof Error ? cause.message : `${service.name} could not be updated.`);
+    } finally {
+      setPending((p) => {
+        const next = { ...p };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
   const chosen = services.filter((service) => service.active).length;
 
   return (
@@ -98,7 +134,7 @@ export default function ServicesSection({
             {services.map((service) => {
               const name = serviceName(service.code, undefined, service.name);
               return (
-                <li key={service.code}>
+                <li key={service.code} className="flex flex-col">
                   <button
                     type="button"
                     role="switch"
@@ -106,7 +142,7 @@ export default function ServicesSection({
                     aria-busy={pending[service.code] || undefined}
                     onClick={() => void toggle(service)}
                     className={cx(
-                      "flex h-full w-full items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-colors sm:gap-3",
+                      "flex w-full flex-1 items-center gap-2.5 rounded-2xl border p-2.5 text-left transition-colors sm:gap-3",
                       service.active
                         ? "border-accent bg-accent-soft"
                         : "border-line bg-surface hover:border-line-strong",
@@ -140,6 +176,21 @@ export default function ServicesSection({
                       <IconCheck className="size-3.5" strokeWidth={2.5} />
                     </span>
                   </button>
+                  {service.active && service.access === "subscription" && (
+                    <label className="mt-1.5 flex cursor-pointer items-center gap-2 px-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={service.plan === "ads"}
+                        disabled={pending[`plan:${service.code}`]}
+                        onChange={(event) => void setPlan(service, event.target.checked)}
+                        className="size-4 shrink-0 accent-[var(--accent)]"
+                      />
+                      My plan has ads
+                    </label>
+                  )}
+                  {service.active && service.access && service.access !== "subscription" && (
+                    <p className="mt-1.5 px-1.5 text-xs text-muted">Free, with ads</p>
+                  )}
                 </li>
               );
             })}

@@ -399,7 +399,12 @@ function ProviderList({
     <ul className="mt-2.5 flex flex-wrap gap-2">
       {providers.map((provider) => {
         const name = serviceName(provider.code, names, provider.name);
-        const access = (provider.access ?? []).map(accessLabel).join(" · ");
+        const labels = (provider.access ?? []).map(accessLabel);
+        // On a paid plan you said has ads, say so; free services already do.
+        if (highlight && provider.ad_free === false && provider.access?.includes("subscription")) {
+          labels.push("With ads");
+        }
+        const access = labels.join(" · ");
         return (
           <li
             key={provider.code ?? provider.name}

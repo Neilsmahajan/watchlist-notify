@@ -32,6 +32,7 @@ export type Filters = {
   type: WatchlistType | "";
   services: string[];
   available: boolean;
+  noAds: boolean;
   search: string;
   sort: SortKey;
 };
@@ -41,6 +42,7 @@ export const NO_FILTERS: Filters = {
   type: "",
   services: [],
   available: false,
+  noAds: false,
   search: "",
   sort: DEFAULT_SORT,
 };
@@ -78,6 +80,7 @@ export function parseFilters(source: ParamSource): Filters {
     type: TYPES.includes(type) ? (type as WatchlistType) : "",
     services,
     available: read(source, "available") === "true",
+    noAds: ["1", "true"].includes(read(source, "no_ads")),
     search: read(source, "q").trim().slice(0, MAX_SEARCH),
     sort: SORTS.some((s) => s.value === sort) ? (sort as SortKey) : DEFAULT_SORT,
   };
@@ -90,6 +93,7 @@ export function filtersToSearch(filters: Filters): string {
   if (filters.status) params.set("status", filters.status);
   if (filters.type) params.set("type", filters.type);
   if (filters.available) params.set("available", "true");
+  if (filters.noAds) params.set("no_ads", "1");
   if (filters.services.length) params.set("service", filters.services.join(","));
   if (filters.sort !== DEFAULT_SORT) params.set("sort", filters.sort);
   return params.toString();
@@ -106,6 +110,7 @@ export function filtersToApiQuery(
   if (filters.status) params.set("status", filters.status);
   if (filters.type) params.set("type", filters.type);
   if (filters.available) params.set("available", "true");
+  if (filters.noAds) params.set("no_ads", "true");
   if (filters.services.length) params.set("service", filters.services.join(","));
   params.set("sort", filters.sort);
   params.set("limit", String(limit));
@@ -118,6 +123,7 @@ export function hasActiveFilters(filters: Filters): boolean {
     filters.status ||
       filters.type ||
       filters.available ||
+      filters.noAds ||
       filters.search ||
       filters.services.length,
   );

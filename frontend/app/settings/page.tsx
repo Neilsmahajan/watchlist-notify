@@ -31,7 +31,7 @@ export default async function SettingsPage() {
       <Section
         id="services"
         title="Your services"
-        description="Tick what you can watch on. Each title on your list is checked against these, and the change takes effect at once."
+        description="Tick what you can watch on, and say whether your plan has ads. Each title on your list is checked against these, and the change takes effect at once."
       >
         <ServicesSection
           initial={services.ok ? (services.data.services ?? []) : []}

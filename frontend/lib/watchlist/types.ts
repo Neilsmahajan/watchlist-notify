@@ -8,6 +8,8 @@ export type Provider = {
   name: string;
   logo_path?: string;
   access?: string[]; // subscription | free | ads | rent | buy
+  // Only on the user's own services: their plan plays this title without ads.
+  ad_free?: boolean;
 };
 
 // Where a title can be watched in the user's region, as stored by the API.
@@ -17,6 +19,8 @@ export type Availability = {
   link?: string; // the JustWatch page, via TMDB
   providers?: Provider[]; // the user's services streaming it
   elsewhere?: Provider[]; // other services, rent and buy
+  // One of the user's services plays the title without ads on their plan.
+  ad_free?: boolean;
 };
 
 export type WatchlistItem = {
@@ -46,6 +50,7 @@ export type Facets = {
   services?: Record<string, number>;
   available?: number;
   unavailable?: number;
+  ad_free?: number; // items one of the user's services plays without ads
   status?: Record<string, number>;
 };
 
@@ -71,6 +76,7 @@ export type Service = {
   access?: string; // subscription | free | ads
   active: boolean;
   added_at?: string;
+  plan?: "ads"; // set when the user said their plan on this service has ads
 };
 
 export type ImdbSync = {
