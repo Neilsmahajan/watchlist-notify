@@ -290,7 +290,7 @@ type RatingsListMeta struct {
 
 // listRatingsHandler godoc
 // @Summary List rated titles (Rewatch shelf)
-// @Description The titles the user rated on IMDb (see PUT /api/me/imdb/ratings), with their own score and when they gave it, TMDb's metadata and streaming availability in the user's region. Ratings not matched to a TMDb title are not listed; meta counts them. Empty, with linked false, when no ratings are linked. Facets count the shelf per service and by availability, ignoring the service and availability filters.
+// @Description The titles the user rated on IMDb (see PUT /api/me/imdb/ratings), with their own score and when they gave it, TMDb's metadata and streaming availability in the user's region. Ratings not matched to a TMDb title are not listed; meta counts them. Empty, with linked false, when no ratings are linked. Facets count the shelf per service, by availability and ad-free, ignoring the service, availability and no_ads filters.
 // @Tags Ratings
 // @Security BearerAuth
 // @Produce json
@@ -298,6 +298,7 @@ type RatingsListMeta struct {
 // @Param offset query int false "Number of titles to skip" default(0)
 // @Param services query string false "Keep titles streaming on any of these service codes, comma-separated (service is accepted too)"
 // @Param available query boolean false "true keeps only titles streaming on one of the user's active services"
+// @Param no_ads query boolean false "true keeps only titles that one of the user's services plays without ads, given the plans the user declared (see PATCH /api/me/services)"
 // @Param sort query string false "-score (the user's score, default), score, -rating, rating (TMDb's), -rated_at, rated_at, title" default(-score)
 // @Success 200 {object} RatingsListResponse "Rated titles with pagination metadata and facets"
 // @Header 200 {string} Server-Timing "db, tmdb and total durations in milliseconds"
@@ -334,6 +335,12 @@ func (s *Server) listRatingsHandler(c *gin.Context) {
 		return
 	}
 	opts.Available = available != nil && *available
+	if noAds, ok := parseOptionalBool(q.Get("no_ads")); !ok {
+		jsonError(c, http.StatusBadRequest, "invalid no_ads filter")
+		return
+	} else if noAds != nil {
+		opts.AdFree = *noAds
+	}
 
 	meta := RatingsListMeta{Limit: limit, Offset: offset, Region: user.RegionOr(s.defaultRegion), Facets: watchlist.RatedFacets{Services: map[string]int{}}}
 	if user.IMDbRatings == nil {

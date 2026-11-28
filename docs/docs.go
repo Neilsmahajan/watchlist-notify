@@ -895,7 +895,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The titles the user rated on IMDb (see PUT /api/me/imdb/ratings), with their own score and when they gave it, TMDb's metadata and streaming availability in the user's region. Ratings not matched to a TMDb title are not listed; meta counts them. Empty, with linked false, when no ratings are linked. Facets count the shelf per service and by availability, ignoring the service and availability filters.",
+                "description": "The titles the user rated on IMDb (see PUT /api/me/imdb/ratings), with their own score and when they gave it, TMDb's metadata and streaming availability in the user's region. Ratings not matched to a TMDb title are not listed; meta counts them. Empty, with linked false, when no ratings are linked. Facets count the shelf per service, by availability and ad-free, ignoring the service, availability and no_ads filters.",
                 "produces": [
                     "application/json"
                 ],
@@ -928,6 +928,12 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "true keeps only titles streaming on one of the user's active services",
                         "name": "available",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "true keeps only titles that one of the user's services plays without ads, given the plans the user declared (see PATCH /api/me/services)",
+                        "name": "no_ads",
                         "in": "query"
                     },
                     {
@@ -2093,6 +2099,10 @@ const docTemplate = `{
         "github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets": {
             "type": "object",
             "properties": {
+                "ad_free": {
+                    "description": "AdFree counts the titles one of the user's services plays without ads.",
+                    "type": "integer"
+                },
                 "available": {
                     "type": "integer"
                 },

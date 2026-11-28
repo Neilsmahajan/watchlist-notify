@@ -32,6 +32,9 @@ type RatedOptions struct {
 	// Available keeps only titles streaming on one of the user's active
 	// services.
 	Available bool
+	// AdFree keeps only titles one of the user's services plays without ads
+	// on their plan.
+	AdFree bool
 	// Sort is one of RatedSorts; anything else means "-score".
 	Sort   string
 	Limit  int // 0 means no limit
@@ -66,12 +69,18 @@ func (it *RatedItem) available() bool {
 	return it.Availability != nil && len(it.Availability.Providers) > 0
 }
 
+func (it *RatedItem) adFree() bool {
+	return it.Availability != nil && it.Availability.AdFree
+}
+
 // RatedFacets count the shelf behind each filter value. They ignore the
 // service and availability filters, like the watchlist's.
 type RatedFacets struct {
 	Services    map[string]int `json:"services"`
 	Available   int            `json:"available"`
 	Unavailable int            `json:"unavailable"`
+	// AdFree counts the titles one of the user's services plays without ads.
+	AdFree int `json:"ad_free"`
 }
 
 // RatedView is the shelf.
@@ -144,10 +153,10 @@ func (l *Lister) Ratings(ctx context.Context, store RatingsStore, user *models.U
 		view.Timings.TMDb = time.Since(tmdbStart)
 	}
 
-	active := user.ActiveServiceCodes()
+	active, adPlans := user.ActiveServiceCodes(), user.AdPlanCodes()
 	items := make([]RatedItem, 0, len(matched))
 	for _, row := range matched {
-		items = append(items, joinRating(row, titles, region, active))
+		items = append(items, joinRating(row, titles, region, active, adPlans))
 	}
 	for i := range items {
 		for code := range items[i].services {
@@ -158,11 +167,17 @@ func (l *Lister) Ratings(ctx context.Context, store RatingsStore, user *models.U
 		} else {
 			view.Facets.Unavailable++
 		}
+		if items[i].adFree() {
+			view.Facets.AdFree++
+		}
 	}
 
 	kept := items[:0]
 	for _, it := range items {
 		if opts.Available && !it.available() {
+			continue
+		}
+		if opts.AdFree && !it.adFree() {
 			continue
 		}
 		if len(opts.Services) > 0 && !anyService(it.services, opts.Services) {
@@ -197,7 +212,7 @@ func anyService(have map[string]bool, want []string) bool {
 	return false
 }
 
-func joinRating(row *models.IMDbRating, titles map[string]*models.Title, region string, active map[string]bool) RatedItem {
+func joinRating(row *models.IMDbRating, titles map[string]*models.Title, region string, active, adPlans map[string]bool) RatedItem {
 	it := RatedItem{
 		IMDbID: row.IMDbID, MediaType: row.MediaType, TMDbID: row.TMDbID,
 		Score: row.Score, RatedAt: row.RatedAt,
@@ -214,7 +229,7 @@ func joinRating(row *models.IMDbRating, titles map[string]*models.Title, region 
 	if !ok {
 		return it
 	}
-	it.Availability = BuildAvailability(snap, region, active)
+	it.Availability = BuildAvailability(snap, region, active, adPlans)
 	it.services = make(map[string]bool)
 	for _, svc := range snap.Services() {
 		it.services[svc.Code] = true

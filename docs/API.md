@@ -691,6 +691,7 @@ watchlist items).
 | `sort`      | `-score` (default), `score`, `-rating`, `rating` (TMDb's rating), `-rated_at`, `rated_at`, `title`. Ties go to the higher score, then the more recent rating |
 | `services`  | Comma-separated service codes; keeps titles streaming on any of them (`service` is accepted too) |
 | `available` | `true` keeps only titles streaming on one of the user's active services |
+| `no_ads`    | `true` keeps only titles one of the user's services plays without ads, given the plans the user marked as having ads (see `PATCH /api/me/services`). `false` or empty means no filter; anything else is `400` |
 | `limit`, `offset` | As in [Pagination](#pagination) |
 
 **Response:**
@@ -715,8 +716,9 @@ watchlist items).
         "region": "US",
         "checked_at": "2026-11-28T06:00:00Z",
         "link": "https://www.themoviedb.org/movie/603-the-matrix/watch?locale=US",
-        "providers": [{"code": "netflix", "name": "Netflix", "access": ["subscription"]}],
-        "elsewhere": []
+        "providers": [{"code": "netflix", "name": "Netflix", "access": ["subscription"], "ad_free": true}],
+        "elsewhere": [],
+        "ad_free": true
       }
     }
   ],
@@ -729,7 +731,8 @@ watchlist items).
     "facets": {
       "services": {"netflix": 41, "max": 22, "hulu": 17},
       "available": 58,
-      "unavailable": 285
+      "unavailable": 285,
+      "ad_free": 37
     }
   }
 }
@@ -737,10 +740,10 @@ watchlist items).
 
 `unmatched` and `pending` count stored ratings that are not listed (see
 [Link IMDb Ratings](#link-imdb-ratings)). `facets` count the whole shelf per
-service and by availability, ignoring the `services` and `available`
-filters. When no ratings are linked the answer is `200` with no items and
-`"linked": false`. Invalid `sort`, `services` or `available` values are
-`400`.
+service, by availability and ad-free (`ad_free`), ignoring the `services`,
+`available` and `no_ads` filters. When no ratings are linked the answer is `200` with no items and
+`"linked": false`. Invalid `sort`, `services`, `available` or `no_ads` values
+are `400`.
 
 ### Service Endpoints
 

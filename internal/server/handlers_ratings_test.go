@@ -440,7 +440,8 @@ func TestUnlinkIMDbRatingsThatCannotDeleteTheRowsCanBeRepeated(t *testing.T) {
 
 // seedShelf links ratings directly in the store: The Matrix on Netflix (the
 // viewer's), Game of Thrones on HBO Max (not theirs), Arrival on Hulu (theirs),
-// one title TMDb does not know and one not matched yet.
+// one title TMDb does not know and one not matched yet. Neither plan is marked
+// as having ads, so The Matrix and Arrival are ad-free.
 func (h *ratingsHarness) seedShelf() {
 	user := h.store.User(h.user.ID)
 	user.Services = []models.ServiceSubscription{
@@ -474,7 +475,21 @@ func (h *ratingsHarness) seedShelf() {
 	}
 	put("movie:603", "The Matrix", 8.2, offer(8, "Netflix", models.AccessSubscription))
 	put("tv:1399", "Game of Thrones", 8.4, offer(1899, "HBO Max", models.AccessSubscription))
-	put("movie:329865", "Arrival", 7.6, offer(15, "Hulu", models.AccessAds))
+	put("movie:329865", "Arrival", 7.6, offer(15, "Hulu", models.AccessSubscription))
+}
+
+// decodeAs is syncHarness.json for a subtest that shares a harness: it fails
+// the subtest, not the parent.
+func decodeAs(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) map[string]any {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, wantStatus, rec.Body)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response is not a JSON object: %v; body: %s", err, rec.Body)
+	}
+	return body
 }
 
 func ratedTitles(body map[string]any) []string {
@@ -505,7 +520,7 @@ func TestListRatingsShowsTheShelf(t *testing.T) {
 	facets := meta["facets"].(map[string]any)
 	wantFacets := map[string]any{
 		"services":  map[string]any{"netflix": 1.0, "max": 1.0, "hulu": 1.0},
-		"available": 2.0, "unavailable": 1.0,
+		"available": 2.0, "unavailable": 1.0, "ad_free": 2.0,
 	}
 	if !reflect.DeepEqual(facets, wantFacets) {
 		t.Errorf("facets = %v, want %v", facets, wantFacets)
@@ -537,6 +552,11 @@ func TestListRatingsSortsFiltersAndPages(t *testing.T) {
 		{"sort=title", []string{"Arrival", "Game of Thrones", "The Matrix"}, 3},
 		{"available=true", []string{"The Matrix", "Arrival"}, 2},
 		{"available=false", []string{"Game of Thrones", "The Matrix", "Arrival"}, 3},
+		{"no_ads=true", []string{"The Matrix", "Arrival"}, 2},
+		{"no_ads=false", []string{"Game of Thrones", "The Matrix", "Arrival"}, 3},
+		{"no_ads=", []string{"Game of Thrones", "The Matrix", "Arrival"}, 3},
+		{"no_ads=true&services=hulu", []string{"Arrival"}, 1},
+		{"no_ads=true&sort=title&limit=1", []string{"Arrival"}, 2},
 		{"services=max", []string{"Game of Thrones"}, 1},
 		{"services=netflix,hulu&sort=title", []string{"Arrival", "The Matrix"}, 2},
 		{"service=hulu", []string{"Arrival"}, 1},
@@ -547,7 +567,7 @@ func TestListRatingsSortsFiltersAndPages(t *testing.T) {
 	h.seedShelf()
 	for _, tc := range tests {
 		t.Run(tc.query, func(t *testing.T) {
-			body := h.json(h.request(http.MethodGet, "/api/ratings?"+tc.query, ""), http.StatusOK)
+			body := decodeAs(t, h.request(http.MethodGet, "/api/ratings?"+tc.query, ""), http.StatusOK)
 
 			if got := ratedTitles(body); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("titles = %v, want %v", got, tc.want)
@@ -557,7 +577,7 @@ func TestListRatingsSortsFiltersAndPages(t *testing.T) {
 				t.Errorf("total = %v, want %v", meta["total"], tc.total)
 			}
 			// Facets ignore the filters.
-			if facets := meta["facets"].(map[string]any); facets["available"] != 2.0 {
+			if facets := meta["facets"].(map[string]any); facets["available"] != 2.0 || facets["ad_free"] != 2.0 {
 				t.Errorf("facets = %v; want them unfiltered", facets)
 			}
 		})
@@ -569,12 +589,40 @@ func TestListRatingsSortsFiltersAndPages(t *testing.T) {
 	}
 }
 
+// A plan the user marked as having ads is not ad-free: no_ads leaves its
+// titles out, and the facet stops counting them.
+func TestListRatingsNoAdsFollowsTheUsersPlans(t *testing.T) {
+	h := newRatingsHarness(t)
+	h.seedShelf()
+	user := h.store.User(h.user.ID)
+	for i := range user.Services {
+		if user.Services[i].Code == models.ServiceHulu {
+			user.Services[i].Plan = models.PlanAds
+		}
+	}
+	h.store.AddUser(user)
+
+	body := h.json(h.request(http.MethodGet, "/api/ratings?no_ads=true", ""), http.StatusOK)
+
+	if got, want := ratedTitles(body), []string{"The Matrix"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("titles = %v, want %v", got, want)
+	}
+	if facets := body["meta"].(map[string]any)["facets"].(map[string]any); facets["ad_free"] != 1.0 || facets["available"] != 2.0 {
+		t.Errorf("facets = %v; want ad_free 1 of 2 available", facets)
+	}
+	all := h.json(h.request(http.MethodGet, "/api/ratings?sort=title", ""), http.StatusOK)
+	arrival := all["items"].([]any)[0].(map[string]any)["availability"].(map[string]any)
+	if arrival["ad_free"] != false {
+		t.Errorf("Arrival availability = %v; want ad_free false on a plan with ads", arrival)
+	}
+}
+
 func TestListRatingsRejectsBadQueries(t *testing.T) {
 	h := newRatingsHarness(t)
 	h.seedShelf()
-	for _, query := range []string{"sort=year", "sort=-title", "available=maybe", "services=netflix,nope", "limit=-1"} {
+	for _, query := range []string{"sort=year", "sort=-title", "available=maybe", "services=netflix,nope", "limit=-1", "no_ads=maybe", "no_ads=yes"} {
 		t.Run(query, func(t *testing.T) {
-			h.json(h.request(http.MethodGet, "/api/ratings?"+query, ""), http.StatusBadRequest)
+			decodeAs(t, h.request(http.MethodGet, "/api/ratings?"+query, ""), http.StatusBadRequest)
 		})
 	}
 }
