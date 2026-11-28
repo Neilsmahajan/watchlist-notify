@@ -16,6 +16,10 @@
 //   MOCK_EMPTY=1     the signed-in account starts with no items and no services
 //   MOCK_NO_DEMO=1   the demo endpoints answer 404, as before the seeder has run
 //   MOCK_NO_IMDB=1   the IMDb routes answer 404, as on an API without them
+//   MOCK_NO_RATINGS=1  the IMDb ratings start unlinked (the Rewatch empty state);
+//                    by default they are linked, with the titles in
+//                    fixtures/ratings.json
+//   MOCK_RATINGS_EMPTY=1  linked, but nothing has been matched yet
 //   MOCK_DELAY=300   milliseconds added to every response
 //   MOCK_TONIGHT=…   "What should I watch tonight?" in one of its other states:
 //                    off          the API has no Anthropic key: /api/me says so
@@ -361,6 +365,121 @@ function searchResults(query, type) {
 
 let imdbSync = null;
 
+// --- IMDb ratings (the Rewatch page) ----------------------------------------
+// fixtures/ratings.json names titles from titles.json with a score and a date.
+// Filtering, sorting and facets follow internal/watchlist/ratings.go.
+const ratingFixtures = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("./fixtures/ratings.json", import.meta.url)),
+    "utf8",
+  ),
+);
+const RATED_SORTS = ["-score", "score", "-rating", "rating", "-rated_at", "rated_at", "title"];
+
+function ratingsLinkFor(id, now = new Date().toISOString()) {
+  const empty = Boolean(process.env.MOCK_RATINGS_EMPTY);
+  const total = ratingFixtures.length + 5;
+  return {
+    imdb_user_id: id,
+    linked_at: now,
+    last_attempt_at: now,
+    last_synced_at: now,
+    last_status: empty ? "partial" : "ok",
+    ...(empty ? { last_error: "lookups_pending" } : {}),
+    total: total + 2,
+    skipped: 2,
+    stored: total,
+    matched: empty ? 0 : ratingFixtures.length,
+    unmatched: empty ? 0 : 1,
+    pending: empty ? total : 4,
+  };
+}
+
+let ratingsLink = process.env.MOCK_NO_RATINGS
+  ? null
+  : ratingsLinkFor("ur12345678", new Date(NOW - 26 * HOUR).toISOString());
+
+function ratedList(account, query) {
+  const bad = (error) => ({ status: 400, body: { error } });
+  const sort = query.get("sort") || "-score";
+  if (!RATED_SORTS.includes(sort)) return bad("invalid sort");
+  const services = [...query.getAll("services"), ...query.getAll("service")]
+    .flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
+  for (const code of services) if (!BY_CODE.has(code)) return bad(`invalid services filter`);
+  for (const name of ["available", "no_ads"]) {
+    const v = query.get(name);
+    if (v && !["true", "false"].includes(v)) return bad(`invalid ${name} filter`);
+  }
+  const limit = query.has("limit") ? Number(query.get("limit")) : 20;
+  const offset = Number(query.get("offset") || 0);
+  if (!Number.isInteger(limit) || limit < 0 || !Number.isInteger(offset) || offset < 0) return bad("invalid paging");
+
+  const meta = { linked: Boolean(ratingsLink), limit, offset, returned: 0, total: 0, region: "US", facets: { services: {}, available: 0, unavailable: 0, ad_free: 0 } };
+  if (!ratingsLink) return { status: 200, body: { items: [], meta } };
+  if (process.env.MOCK_RATINGS_EMPTY) {
+    return { status: 200, body: { items: [], meta: { ...meta, pending: ratingsLink.pending, unmatched: 0 } } };
+  }
+
+  const active = activeCodes(account.user);
+  const adPlans = adPlanCodes(account.user);
+  let rows = ratingFixtures.map((rating) => {
+    const fixture = fixtures.find((f) => f.type === rating.type && f.tmdb_id === rating.tmdb_id);
+    const availability = buildAvailability(fixture, active, adPlans);
+    return {
+      imdb_id: rating.imdb_id,
+      media_type: rating.type === "show" ? "tv" : "movie",
+      tmdb_id: rating.tmdb_id,
+      score: rating.score,
+      rated_at: rating.rated_at,
+      title: fixture.title,
+      year: fixture.year,
+      poster_path: fixture.poster_path,
+      runtime: fixture.runtime || (fixture.type === "show" ? 30 + (hash(fixture.title) % 4) * 10 : undefined),
+      genres: fixture.genres,
+      rating: fixture.rating,
+      overview: fixture.overview,
+      availability,
+      services: new Set(offers(fixture).streaming),
+    };
+  });
+
+  for (const r of rows) {
+    for (const code of r.services) meta.facets.services[code] = (meta.facets.services[code] || 0) + 1;
+    if (isAvailable(r)) meta.facets.available++;
+    else meta.facets.unavailable++;
+    if (isAdFree(r)) meta.facets.ad_free++;
+  }
+  if (services.length) rows = rows.filter((r) => services.some((code) => r.services.has(code)));
+  if (query.get("available") === "true") rows = rows.filter(isAvailable);
+  if (query.get("no_ads") === "true") rows = rows.filter(isAdFree);
+
+  const field = sort.replace(/^-/, "");
+  const desc = sort.startsWith("-");
+  const get = { score: (r) => r.score, rating: (r) => r.rating || 0, rated_at: (r) => r.rated_at, title: (r) => r.title.toLowerCase() }[field];
+  rows.sort((a, b) => {
+    let c = get(a) < get(b) ? -1 : get(a) > get(b) ? 1 : 0;
+    if (desc) c = -c;
+    return c || b.score - a.score || (a.rated_at < b.rated_at ? 1 : -1);
+  });
+
+  const total = rows.length;
+  const page = rows.slice(offset, offset + (limit || total)).map((row) => without(row, "services"));
+  return {
+    status: 200,
+    body: {
+      items: page,
+      meta: {
+        ...meta,
+        returned: page.length,
+        total,
+        ...(offset + page.length < total ? { next_offset: offset + page.length } : {}),
+        unmatched: ratingsLink.unmatched,
+        pending: ratingsLink.pending,
+      },
+    },
+  };
+}
+
 // --- "What should I watch tonight?" ----------------------------------------
 // Follows internal/tonight: the same candidates, the same answers without a
 // model call, the same limit. The model is a shuffle and a list of sentences.
@@ -511,7 +630,11 @@ async function route(req, url) {
 
   // --- signed-in account --------------------------------------------------
   const me = viewer.user;
-  const userView = () => (imdbSync ? { ...me, imdb_sync: imdbSync } : me);
+  const userView = () => ({
+    ...me,
+    ...(imdbSync ? { imdb_sync: imdbSync } : {}),
+    ...(ratingsLink ? { imdb_ratings: ratingsLink } : {}),
+  });
 
   if (pathname === "/api/me" && method === "GET") {
     return { status: 200, body: { ...userView(), features: { recommendations: tonightMode !== "off" } } };
@@ -594,6 +717,33 @@ async function route(req, url) {
       const now = new Date().toISOString();
       imdbSync = { source_id: id, linked_at: now, last_attempt_at: now, last_synced_at: now, last_status: "partial", total: 214, added: 187, removed: 0, unmatched: 3 };
       return { status: 200, body: { imdb_sync: imdbSync, result: { total: 214, added: 187, existing: 24, unmatched: 3, complete: false } } };
+    }
+  }
+
+  if (pathname === "/api/ratings" && method === "GET") return ratedList(viewer, searchParams);
+
+  if (pathname === "/api/me/imdb/ratings") {
+    if (process.env.MOCK_NO_IMDB) return { status: 404, text: "404 page not found" };
+    if (method === "DELETE") {
+      ratingsLink = null;
+      return { status: 204 };
+    }
+    if (method === "PUT") {
+      const { json } = await readBody(req);
+      const id = String(json?.source || "").match(/ur\d{4,}/)?.[0];
+      if (!id) return { status: 400, body: { error: "enter an IMDb user ID (ur…) or the address of your ratings page" } };
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (id.endsWith("404")) return { status: 404, body: { error: "IMDb does not show the ratings of that user publicly. Make your ratings public on IMDb (Account settings, then Privacy), then try again." } };
+      if (id.endsWith("429")) return { status: 429, headers: { "Retry-After": "60" }, body: { error: "Your IMDb ratings were read a moment ago. Try again in a minute." } };
+      if (id.endsWith("502")) return { status: 502, body: { error: "IMDb could not be reached; try again later" } };
+      ratingsLink = ratingsLinkFor(id);
+      return {
+        status: 200,
+        body: {
+          imdb_ratings: ratingsLink,
+          result: { total: ratingsLink.total, skipped: ratingsLink.skipped, stored: ratingsLink.stored, matched: ratingsLink.matched, unmatched: ratingsLink.unmatched, pending: ratingsLink.pending, complete: false },
+        },
+      };
     }
   }
 
