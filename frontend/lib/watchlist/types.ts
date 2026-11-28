@@ -1,3 +1,5 @@
+import type { ImdbRatingsLink } from "@/lib/ratings/types";
+
 export type WatchlistType = "movie" | "show";
 export type WatchlistStatus = "planned" | "watching" | "finished";
 
@@ -113,6 +115,8 @@ export type Me = {
     };
   };
   imdb_sync?: ImdbSync | null;
+  // Present while the user has linked their IMDb ratings (the Rewatch page).
+  imdb_ratings?: ImdbRatingsLink | null;
   // Optional features this API has switched on. Absent on an older API.
   features?: {
     // "What should I watch tonight?" needs the server to have an Anthropic key.

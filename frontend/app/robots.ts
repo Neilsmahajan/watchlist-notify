@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
       // Pages behind the login, and the routes that serve them.
-      disallow: ["/api/", "/auth/", "/watchlist", "/search", "/settings", "/profile"],
+      disallow: ["/api/", "/auth/", "/watchlist", "/rewatch", "/search", "/settings", "/profile"],
     },
     sitemap: "https://watchlistnotify.com/sitemap.xml",
   };

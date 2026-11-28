@@ -32,6 +32,8 @@ type TitleDialogProps = {
   actions?: DialogActions;
   // Shown in place of the actions when there are none.
   readOnlyNote?: React.ReactNode;
+  // Shown under the title's name and facts, e.g. the user's own score.
+  highlight?: React.ReactNode;
 };
 
 // The detail view: a centred dialog on a wide screen, a sheet rising from
@@ -43,6 +45,7 @@ export default function TitleDialog({
   onClose,
   actions,
   readOnlyNote,
+  highlight,
 }: TitleDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -85,6 +88,7 @@ export default function TitleDialog({
           names={names}
           actions={actions}
           readOnlyNote={readOnlyNote}
+          highlight={highlight}
           onClose={() => ref.current?.close()}
         />
       )}
@@ -97,12 +101,14 @@ function DialogBody({
   names,
   actions,
   readOnlyNote,
+  highlight,
   onClose,
 }: {
   item: WatchlistItem;
   names: ServiceNames;
   actions?: DialogActions;
   readOnlyNote?: React.ReactNode;
+  highlight?: React.ReactNode;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState<"status" | "remove" | "recheck" | null>(null);
@@ -190,6 +196,8 @@ function DialogBody({
             </p>
           </div>
         </div>
+
+        {highlight}
 
         {item.genres && item.genres.length > 0 && (
           <ul className="mt-4 flex flex-wrap gap-1.5">

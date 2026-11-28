@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import ImportSection from "@/components/settings/ImportSection";
 import NotificationsSection from "@/components/settings/NotificationsSection";
 import Section from "@/components/settings/Section";
+import RatingsSection from "@/components/settings/RatingsSection";
 import ServicesSection from "@/components/settings/ServicesSection";
 import ThemeSelect from "@/components/ThemeSelect";
 import { Button, PageHeading, PageShell } from "@/components/ui";
@@ -57,6 +58,14 @@ export default async function SettingsPage() {
         description="Link a public IMDb list to keep in step with it, or import a file once."
       >
         <ImportSection imdbSync={account?.imdb_sync ?? null} />
+      </Section>
+
+      <Section
+        id="ratings"
+        title="Rewatch"
+        description="Link your public IMDb ratings and the Rewatch page lists what you loved that your services are streaming."
+      >
+        <RatingsSection imdbRatings={account?.imdb_ratings ?? null} />
       </Section>
 
       <Section
