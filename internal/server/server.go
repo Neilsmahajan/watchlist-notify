@@ -15,6 +15,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/notifications"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/tmdb"
+	"github.com/neilsmahajan/watchlist-notify/internal/ratingsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/tonight"
 	"github.com/neilsmahajan/watchlist-notify/internal/watchlist"
 )
@@ -35,6 +36,8 @@ type Server struct {
 
 	// imdbLists reads a public IMDb list when a user links one.
 	imdbLists imdbListFetcher
+	// imdbRatings reads a user's public IMDb ratings when they link them.
+	imdbRatings ratingsync.Reader
 	// reconciler adds the titles of an IMDb list or CSV export to a
 	// watchlist. Without a TMDb key it cannot resolve IMDb IDs, and linking
 	// and importing are off.
@@ -95,6 +98,7 @@ func NewServer() *http.Server {
 	}
 
 	lister := watchlist.NewLister(db, refresher, defaultRegion)
+	imdbClient := imdb.New()
 
 	NewServer := &Server{
 		port:                port,
@@ -105,7 +109,8 @@ func NewServer() *http.Server {
 		lister:              lister,
 		defaultRegion:       defaultRegion,
 		notificationsSender: notificationsSender,
-		imdbLists:           imdb.New(),
+		imdbLists:           imdbClient,
+		imdbRatings:         imdbClient,
 		reconciler:          imdbsync.New(db, finder),
 		recommender:         newRecommender(lister, db, os.Getenv),
 	}

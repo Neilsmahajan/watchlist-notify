@@ -20,8 +20,8 @@ func TestParseTasks(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		{"", []string{TaskRefresh, TaskIMDb, TaskDigest}, false},
-		{" , ", []string{TaskRefresh, TaskIMDb, TaskDigest}, false},
+		{"", []string{TaskRefresh, TaskIMDb, TaskRatings, TaskDigest}, false},
+		{" , ", []string{TaskRefresh, TaskIMDb, TaskRatings, TaskDigest}, false},
 		{"refresh", []string{TaskRefresh}, false},
 		{"digest", []string{TaskDigest}, false},
 		{"refresh,digest", []string{TaskRefresh, TaskDigest}, false},
@@ -30,6 +30,8 @@ func TestParseTasks(t *testing.T) {
 		{"refresh,imdb,digest", []string{TaskRefresh, TaskIMDb, TaskDigest}, false},
 		{"digest,imdb", []string{TaskIMDb, TaskDigest}, false},
 		{"imdb", []string{TaskIMDb}, false},
+		{"digest,ratings,imdb", []string{TaskIMDb, TaskRatings, TaskDigest}, false},
+		{"ratings", []string{TaskRatings}, false},
 		{"refresh,emails", nil, true},
 	}
 	for _, tt := range tests {

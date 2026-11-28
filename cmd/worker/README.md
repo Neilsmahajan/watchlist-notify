@@ -5,34 +5,38 @@ Each run executes its tasks in order and exits:
 
 | Task      | What it does                                                                                              |
 | --------- | --------------------------------------------------------------------------------------------------------- |
-| `refresh` | Fetches every title on any watchlist from TMDb, records what changed, and replaces the stored snapshot.    |
+| `refresh` | Fetches every title on any watchlist (then, within 3 minutes, every rated title, the longest unchecked first) from TMDb, records what changed, and replaces the stored snapshot. |
 | `imdb`    | Brings the watchlist of every user who linked a public IMDb list in step with that list, once a day.       |
+| `ratings` | Reads the public IMDb ratings of every user who linked them, once a day, for the Rewatch shelf.            |
 | `digest`  | Emails users who are due about titles that newly arrived on their services. Dry run unless told otherwise. |
 
 `refresh` runs before `digest` so a digest is built from today's data, and
-`imdb` runs between them: titles it adds get an availability baseline, which
-is not a change, so the digest that follows does not announce them. A task
+`imdb` and `ratings` run between them: titles they add get an availability
+baseline, which is not a change, so the digest that follows does not announce
+them. Rated titles never reach a digest on their own: it only reads
+watchlists. A task
 that fails does not stop the ones after it; the process exits non-zero if any
 task failed.
 
 ```bash
-make worker           # refresh, then imdb, then digest (dry run)
+make worker           # refresh, imdb, ratings, then digest (dry run)
 make worker-refresh   # refresh only
 make worker-digest    # digest only
 go run ./cmd/worker -tasks refresh,digest
 IMDB_SYNC_MODE=dry-run go run ./cmd/worker -tasks imdb
+IMDB_SYNC_MODE=dry-run go run ./cmd/worker -tasks ratings
 ```
 
 ## Environment
 
 | Variable                | Used by       | Default                       | Meaning                                                                                              |
 | ----------------------- | ------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `WORKER_TASKS`          | all           | `refresh,imdb,digest`         | Comma-separated tasks. Always run in the order above. The `-tasks` flag overrides it.                 |
+| `WORKER_TASKS`          | all           | `refresh,imdb,ratings,digest` | Comma-separated tasks. Always run in the order above. The `-tasks` flag overrides it.                 |
 | `MONGODB_URI`, `DB_*`   | all           |                               | Same database settings as the API.                                                                   |
 | `DEFAULT_REGION`        | all           | `US`                          | Region for users without one; always refreshed.                                                      |
-| `TMDB_API_KEY`          | refresh, imdb | required                      | TMDb key.                                                                                            |
+| `TMDB_API_KEY`          | refresh, imdb, ratings | required             | TMDb key.                                                                                            |
 | `REFRESH_MIN_AGE`       | refresh       | `20h`                         | Titles checked more recently than this are left alone. `0` refetches everything on every run.         |
-| `IMDB_SYNC_MODE`        | imdb          | `apply`                       | `apply` syncs. `dry-run` logs what each sync would do and writes nothing, not even status fields.    |
+| `IMDB_SYNC_MODE`        | imdb, ratings | `apply`                       | `apply` syncs. `dry-run` logs what each sync would do and writes nothing, not even status fields.    |
 | `DIGEST_MODE`           | digest        | `dry-run`                     | `dry-run` logs what would be sent and writes nothing. `send` delivers through Postmark.              |
 | `DIGEST_ALLOWLIST`      | digest        | empty                         | Comma-separated addresses that may be emailed in `send` mode. Empty means nobody.                    |
 | `POSTMARK_SERVER_TOKEN` | digest        | required in `send` mode       | Postmark server token. Not read in a dry run.                                                        |
@@ -190,7 +194,7 @@ user day after day, their list takes too long to read for anything to be
 adopted or removed for them: look at the fetch time before raising the
 lease, which must stay 15 seconds under the API's lockout.
 
-**Time.** The job's three tasks share one Cloud Run task timeout: 1800 s,
+**Time.** The job's tasks share one Cloud Run task timeout: 1800 s,
 set as `TASK_TIMEOUT` in `scripts/release-worker.sh`. The sync budgets itself
 inside it: it stops starting new users after 4 minutes and leaves the rest,
 counted as `deferred`, for the next run. They are not marked as fetched, and
@@ -198,8 +202,10 @@ users are taken longest wait first, so nobody is left out twice in a row. One
 user gets at most 2 minutes; a daily sync of a few hundred titles takes
 seconds, because only titles nobody has listed before are asked of TMDb. At
 worst the task runs about 7 minutes (422 s: the sums are next to the budgets
-in `internal/worker/imdb.go`), which leaves the refresh before it and the
-digest after it about 23 minutes. If `deferred` is ever above zero day after
+in `internal/worker/imdb.go`). With the `ratings` task (at most 322 s) and the
+refresh of rated titles (at most 180 s) that is 924 s of budgeted work
+(`internal/worker/budget.go`), which leaves the watchlist refresh and the
+digest about 14.5 minutes. If `deferred` is ever above zero day after
 day, raise `TASK_TIMEOUT` and the budget in `internal/worker/imdb.go`
 together; a test fails when the two no longer agree.
 
@@ -216,6 +222,54 @@ lines with what the sync would do, and writes nothing: no items, no
 `imdb_sync` status, and no record of the fetch. Because the fetch is not
 recorded, a dry run does not count against the one-a-day limit, so use it to
 check a deploy, not on a schedule.
+
+## IMDb ratings
+
+Opt-in, for the Rewatch shelf. A user links their IMDb user ID (`ur…`)
+through `PUT /api/me/imdb/ratings`; their ratings must be public on IMDb.
+From then on this task reads them once a day, after `imdb`:
+
+- **What is read.** The titles the user rated (250 a page, the same
+  GraphQL endpoint as the list sync, under the same terms) and the user's own
+  score and date for each (250 titles a request). A few hundred ratings are 4
+  requests. A user with more than 5000 ratings is refused
+  (`too_many_ratings`) rather than read in part every day.
+- **What is stored.** One row per user and title in `imdb_ratings` (unique on
+  `user_id` and `imdb_id`): the IMDb ID, the user's score (1 to 10), when
+  they rated it, and the TMDb title it is. Films and series are kept;
+  episodes, games, podcasts and music videos are counted as `skipped` and not
+  stored. Nothing else from IMDb is stored. The watchlist is never touched.
+- **Matching.** New titles are matched to TMDb the way the list sync does
+  (stored titles first, then TMDb's find, 8 at a time), highest score first,
+  within the time the lease leaves. Titles not reached stay pending and are
+  tried the next day; titles TMDb does not know are tried again after a week.
+  Newly matched titles get an availability baseline, and from then on the
+  `refresh` task keeps their availability, after the watchlist titles and
+  within 3 minutes.
+- **Removing.** A row goes only when two complete reads at least 12 hours
+  apart, for the same link, did not have it: the first sets `missing_since`,
+  the second removes the row, and only if it still has that exact mark.
+  Reading the title again in any read clears the mark. A read that is not
+  complete (a page or a batch of scores missing) or that found no ratings at
+  all removes and marks nothing; scores that were read are still updated.
+- **Concurrency.** The same claim, lease and lockout as the list sync, on
+  their own field (`imdb_ratings_attempt_at`): every write to a user's rows
+  happens within 45 seconds of the claim, after reading the link again, and
+  the API refuses to link or unlink the ratings for 60 seconds after a claim.
+  Unlinking deletes every row of the user.
+
+The outcome is stored on the user as `imdb_ratings` (`last_status` as for
+lists; `last_error` is a code such as `not_public` or `lookups_pending`).
+Logs carry user IDs and counts, never IMDb user IDs, email addresses or
+titles: a `ratings: user synced` line per user and a `ratings summary` line.
+
+**Time.** The task stops starting users after 3 minutes, pauses 2 seconds
+between users and gives one user at most 60 seconds (322 s at worst, with the
+listing, the claim, the status write and baselines). Every database call has
+its own deadline and the task as a whole stops at 322 s, so a database that
+stops answering cannot hold the job until Cloud Run kills it. `IMDB_SYNC_MODE=dry-run` covers this task too,
+with the same caveat: the read is not recorded, so a dry run does not count
+against the once-a-day limit and is for checking a deploy, not a schedule.
 
 ## Digest
 
@@ -303,6 +357,10 @@ gcloud run jobs execute digest-worker --region "${REGION}" \
 gcloud run jobs execute digest-worker --region "${REGION}" \
   --update-env-vars WORKER_TASKS=imdb,IMDB_SYNC_MODE=dry-run --wait
 
+# IMDb ratings dry run: the same for linked ratings
+gcloud run jobs execute digest-worker --region "${REGION}" \
+  --update-env-vars WORKER_TASKS=ratings,IMDB_SYNC_MODE=dry-run --wait
+
 # Read the summaries
 gcloud logging read \
   'resource.type=cloud_run_job AND resource.labels.job_name=digest-worker AND jsonPayload.msg:"summary"' \
@@ -315,7 +373,7 @@ gcloud logging read \
 
 Production runs the job once a day (09:00 UTC). It is also safe to trigger
 more often: `refresh` skips titles it checked within `REFRESH_MIN_AGE`, `imdb`
-skips users whose list was fetched within 20 hours, and `digest` only acts on
+and `ratings` skip users whose list or ratings were read within 20 hours, and `digest` only acts on
 users who are due.
 
 ```bash

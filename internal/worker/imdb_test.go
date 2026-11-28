@@ -16,6 +16,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/models"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/tmdb"
+	"github.com/neilsmahajan/watchlist-notify/internal/ratingsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/storetest"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -585,13 +586,26 @@ func TestIMDbTaskPausesBeforeItClaims(t *testing.T) {
 // The job's tasks share one Cloud Run task timeout. The release script sets
 // it, and it has to leave the refresh and the digest their time even when
 // the IMDb sync takes as long as its budgets allow.
-func TestJobTaskTimeoutCoversTheIMDbTask(t *testing.T) {
-	if imdbWorstCase != 422*time.Second {
-		t.Errorf("worst case = %v; the sums in the comment next to the budgets say 422 s", imdbWorstCase)
+func TestJobTaskTimeoutCoversTheBudgetedTasks(t *testing.T) {
+	// The sums in the comments next to the budgets (imdb.go, ratings.go,
+	// budget.go) state these.
+	for name, c := range map[string]struct{ got, want time.Duration }{
+		"imdb":     {imdbWorstCase, 422 * time.Second},
+		"ratings":  {ratingsWorstCase, 322 * time.Second},
+		"budgeted": {budgetedWorstCase, 924 * time.Second},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s worst case = %v; the comments say %v", name, c.got, c.want)
+		}
 	}
-	if left := JobTaskTimeout - imdbWorstCase; left < jobTimeLeftForOthers {
-		t.Errorf("a worst-case IMDb sync leaves the refresh and the digest %v of %v, want at least %v",
+	if left := JobTaskTimeout - budgetedWorstCase; left < jobTimeLeftForOthers {
+		t.Errorf("worst-case budgeted tasks leave the watchlist refresh and the digest %v of %v, want at least %v",
 			left, JobTaskTimeout, jobTimeLeftForOthers)
+	}
+	// A user's ratings are written within the lease of their claim; the
+	// per-user timeout must cover it, and the fetch must leave room in it.
+	if ratingsUserTimeout < ratingsync.Lease || ratingsFetchTimeout >= ratingsync.Lease-ratingsync.WriteReserve {
+		t.Errorf("ratings per-user timeout %v / fetch %v do not fit the %v lease", ratingsUserTimeout, ratingsFetchTimeout, ratingsync.Lease)
 	}
 
 	script, err := os.ReadFile("../../scripts/release-worker.sh")

@@ -592,3 +592,32 @@ func TestAllowlist(t *testing.T) {
 		t.Error("an empty allowlist allowed someone")
 	}
 }
+
+// A title the user rated on IMDb, but does not have on their watchlist,
+// never produces an email: the Rewatch shelf shows rated titles, the digest
+// only ever reads the watchlist.
+func TestRunNeverEmailsAboutRatedTitles(t *testing.T) {
+	store := storetest.New()
+	user := store.AddUser(subscriber(models.ServiceNetflix))
+	store.AddRating(&models.IMDbRating{
+		UserID: user.ID, IMDbID: "tt0133093", MediaType: models.MediaTypeMovie, TMDbID: 603,
+		Score: 10, RatedAt: day(-400), FirstSeenAt: day(-30), UpdatedAt: day(-30),
+	})
+	store.PutTitle(streamingOn(matrixKey, models.ServiceNetflix))
+	store.AddEvent(added(models.ServiceNetflix, day(-1)))
+	w := newWorld(t)
+	w.store, w.user = store, user
+
+	sum := w.run(w.runner(ModeSend, user.Email))
+
+	if sum.Due != 1 || sum.Sent != 0 || sum.Titles != 0 || sum.Recipients() != 0 {
+		t.Errorf("summary = %+v, want nothing to send", sum)
+	}
+	if len(w.mailer.sent) != 0 {
+		t.Errorf("sent %d emails about a rated title", len(w.mailer.sent))
+	}
+	if store.Queries["ListIMDbRatings"] != 0 || store.Queries["DistinctRatedTitles"] != 0 {
+		t.Error("the digest read the ratings")
+	}
+	w.assertUntouched()
+}

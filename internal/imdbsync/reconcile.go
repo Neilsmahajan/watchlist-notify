@@ -301,6 +301,14 @@ func unknownIDs(existing []*models.WatchlistItem, ids []string) []string {
 	return unknown
 }
 
+// Resolve maps IMDb IDs to TMDb titles the way a reconcile does (see
+// resolve), for other features that hold IMDb IDs: the ratings sync uses it.
+// An ID in neither returned map is pending: its lookup failed or did not
+// start within budget.
+func (r *Reconciler) Resolve(ctx context.Context, ids []string, budget time.Duration) (resolved map[string]Target, unmatched map[string]bool, lookups int, err error) {
+	return r.resolve(ctx, ids, budget)
+}
+
 // resolve maps IMDb IDs to TMDb titles: first from the titles this service
 // already stores, which costs one query, then by asking TMDb about the rest
 // with bounded concurrency. IDs it returns in neither map are pending.

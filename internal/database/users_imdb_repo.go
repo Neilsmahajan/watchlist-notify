@@ -17,9 +17,21 @@ var ErrUserNotFound = errors.New("user not found")
 
 // notAttemptedSince matches users whose IMDb list was not fetched after cutoff.
 func notAttemptedSince(cutoff time.Time) bson.A {
+	return notAttemptedSinceOn(fieldIMDbAttemptAt, cutoff)
+}
+
+// The throttle fields of the two IMDb reads: a linked list, and ratings.
+const (
+	fieldIMDbAttemptAt        = "imdb_attempt_at"
+	fieldIMDbRatingsAttemptAt = "imdb_ratings_attempt_at"
+)
+
+// notAttemptedSinceOn matches users whose throttle field is unset or not
+// after cutoff.
+func notAttemptedSinceOn(field string, cutoff time.Time) bson.A {
 	return bson.A{
-		bson.M{"imdb_attempt_at": nil}, // never
-		bson.M{"imdb_attempt_at": bson.M{"$lte": cutoff}},
+		bson.M{field: nil}, // never
+		bson.M{field: bson.M{"$lte": cutoff}},
 	}
 }
 

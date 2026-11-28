@@ -84,6 +84,7 @@ type recorded struct {
 	Header    http.Header
 	Query     string
 	Variables map[string]any
+	Body      []byte
 }
 
 // fakeIMDb serves a queue of responses, one per request, and records the
@@ -123,7 +124,7 @@ func (f *fakeIMDb) serve(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		f.t.Errorf("request body is not JSON: %v: %s", err, raw)
 	}
-	f.requests = append(f.requests, recorded{Header: r.Header.Clone(), Query: req.Query, Variables: req.Variables})
+	f.requests = append(f.requests, recorded{Header: r.Header.Clone(), Query: req.Query, Variables: req.Variables, Body: raw})
 
 	if len(f.responses) == 0 {
 		f.t.Errorf("unexpected request %d", len(f.requests))

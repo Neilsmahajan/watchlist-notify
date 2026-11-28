@@ -63,8 +63,14 @@ type User struct {
 	// link endpoint) and lives outside IMDbSync so that unlinking and linking
 	// again cannot reset it.
 	IMDbAttemptAt *time.Time `bson:"imdb_attempt_at,omitempty" json:"-"`
-	CreatedAt     time.Time  `bson:"created_at" json:"created_at"`
-	UpdatedAt     time.Time  `bson:"updated_at" json:"updated_at"`
+	// IMDbRatings is present while the user has their IMDb ratings linked.
+	IMDbRatings *IMDbRatingsLink `bson:"imdb_ratings,omitempty" json:"imdb_ratings,omitempty"`
+	// IMDbRatingsAttemptAt is when a read of the user's IMDb ratings was last
+	// started. Like IMDbAttemptAt it throttles reads and lives outside the
+	// link, so that unlinking and linking again cannot reset it.
+	IMDbRatingsAttemptAt *time.Time `bson:"imdb_ratings_attempt_at,omitempty" json:"-"`
+	CreatedAt            time.Time  `bson:"created_at" json:"created_at"`
+	UpdatedAt            time.Time  `bson:"updated_at" json:"updated_at"`
 }
 
 // Outcomes of an IMDb sync run, stored in IMDbSync.LastStatus.

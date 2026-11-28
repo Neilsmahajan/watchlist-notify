@@ -93,6 +93,8 @@ http://localhost:8080
 | Demo          | `/api/demo`             | Public read-only demo watchlist |
 | Users         | `/api/me`               | User profile and preferences    |
 | IMDb sync     | `/api/me/imdb`          | Link a public IMDb list         |
+| IMDb ratings  | `/api/me/imdb/ratings`  | Link public IMDb ratings (Rewatch shelf) |
+| Ratings       | `/api/ratings`          | The Rewatch shelf: rated titles and where they stream |
 | Services      | `/api/me/services`      | Streaming service subscriptions |
 | Watchlist     | `/api/watchlist`        | Watchlist CRUD operations       |
 | Search        | `/api/search`           | Content discovery               |
@@ -411,6 +413,14 @@ alone.
   IMDb titles TMDb has no movie or show for (episodes, video games), which
   cannot be tracked.
 
+`imdb_ratings` is present only while the user has linked their IMDb ratings
+(see [Link IMDb Ratings](#link-imdb-ratings)): `imdb_user_id`, `linked_at`,
+`last_attempt_at`, `last_synced_at`, `last_status` and `last_error` as above
+(`last_error` is a fixed code: `not_public`, `imdb_unreachable`,
+`too_many_ratings`, `score_query_outdated`, `partial_read`, `not_applied`,
+`out_of_time` or `lookups_pending`), and the counts `total`, `skipped`,
+`stored`, `matched`, `unmatched` and `pending` described there.
+
 #### Link an IMDb List
 
 ```http
@@ -553,6 +563,95 @@ is cleared. Succeeds when nothing is linked.
 - `500` when the marks or the link could not be cleared. The list is then
   **still linked**; send the request again.
 
+#### Link IMDb Ratings
+
+```http
+PUT /api/me/imdb/ratings
+Content-Type: application/json
+
+{"source": "https://www.imdb.com/user/ur12345678/ratings"}
+```
+
+Links the user's own public IMDb ratings for the Rewatch shelf. `source` is an
+IMDb user ID (`ur…`) or any IMDb URL containing one. The ratings are read
+now: every title the user rated, with their score (1-10) and the date they
+gave it. Films and series are stored, in their own `imdb_ratings` collection
+(the watchlist is never touched, and the weekly digest never mentions rated
+titles); episodes, games and other kinds of title are counted as `skipped`.
+Titles are matched to TMDb highest score first, within the request's time;
+the daily sync matches the rest.
+
+From then on the worker reads the ratings once a day, after the IMDb list
+sync. A rating is removed only after two complete daily reads, at least 12
+hours apart, no longer had it. Linking another IMDb user replaces the
+ratings stored for the previous one: they stay the shelf until the new link
+is stored, and are deleted after it. If the new link cannot be stored, the
+previous link and its shelf are unchanged.
+
+**Response:**
+
+```json
+{
+  "imdb_ratings": {
+    "imdb_user_id": "ur12345678",
+    "linked_at": "2026-11-28T15:13:25.089Z",
+    "last_attempt_at": "2026-11-28T15:13:25.089Z",
+    "last_synced_at": "2026-11-28T15:13:25.089Z",
+    "last_status": "ok",
+    "total": 344, "skipped": 0, "stored": 344,
+    "matched": 343, "unmatched": 1, "pending": 0
+  },
+  "result": {
+    "total": 344, "skipped": 0, "stored": 344,
+    "matched": 343, "unmatched": 1, "pending": 0,
+    "complete": true
+  }
+}
+```
+
+`stored` = `matched` + `unmatched` + `pending`. `unmatched` are titles TMDb
+has no film or show for (asked again weekly); `pending` are still to be
+looked up. `complete` is `true` when every rating was read and every title
+matched or found unknown; otherwise `last_status` is `partial` and the daily
+sync continues.
+
+**Errors:**
+
+- `400` not an IMDb user ID or URL, or more than 5000 ratings
+- `404` the user's ratings are not public on IMDb (Account settings, then
+  Privacy). Nothing is linked.
+- `429` the ratings were read less than 60 seconds ago (`Retry-After`)
+- `502` IMDb could not be reached. Nothing is linked.
+- `503` IMDb ratings are not configured on this server (no TMDb key)
+
+The same IMDb terms as for lists apply: opt-in, only the user's own scores
+and dates are stored against IMDb title IDs, everything else comes from TMDb,
+and the ratings are read at most once a day (linking is that day's read).
+
+#### Unlink IMDb Ratings
+
+```http
+DELETE /api/me/imdb/ratings
+```
+
+Stops reading the ratings and deletes every rating stored for the user.
+Succeeds when nothing is linked.
+
+**Response:** `204 No Content`
+
+**Errors:**
+
+- `429` the ratings were read, or unlinked, less than 60 seconds ago; still
+  linked (`Retry-After`)
+- `500` the link or the ratings could not be removed; send the request again
+  (after the minute an unlink holds, see below). Ratings of a user who is no
+  longer linked are never listed.
+
+An unlink holds the same 60-second lockout as a read: while it deletes the
+ratings, linking them again is refused with `429`. The delete names the
+ratings stored when it started, so a new link's ratings can never be deleted
+by the unlink before it, even if that delete is slow to complete.
+
 #### Update User Preferences
 
 ```http
@@ -579,6 +678,80 @@ PATCH /api/me/preferences
 - `"months"` - 1 to 12
 
 ---
+
+### Ratings Endpoints
+
+#### List Rated Titles
+
+```http
+GET /api/ratings?sort=-score&available=true&limit=20&offset=0
+```
+
+The Rewatch shelf: the titles the user rated on IMDb that are matched to TMDb,
+with their score, when they rated it, TMDb's metadata and streaming
+availability in the user's region (the same `availability` object as
+watchlist items).
+
+**Query parameters:**
+
+| Parameter   | Description |
+| ----------- | ----------- |
+| `sort`      | `-score` (default), `score`, `-rating`, `rating` (TMDb's rating), `-rated_at`, `rated_at`, `title`. Ties go to the higher score, then the more recent rating |
+| `services`  | Comma-separated service codes; keeps titles streaming on any of them (`service` is accepted too) |
+| `available` | `true` keeps only titles streaming on one of the user's active services |
+| `no_ads`    | `true` keeps only titles one of the user's services plays without ads, given the plans the user marked as having ads (see `PATCH /api/me/services`). `false` or empty means no filter; anything else is `400` |
+| `limit`, `offset` | As in [Pagination](#pagination) |
+
+**Response:**
+
+```json
+{
+  "items": [
+    {
+      "imdb_id": "tt0133093",
+      "media_type": "movie",
+      "tmdb_id": 603,
+      "score": 9,
+      "rated_at": "2024-02-14T00:00:00Z",
+      "title": "The Matrix",
+      "year": 1999,
+      "poster_path": "/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg",
+      "runtime": 136,
+      "genres": ["Action", "Science Fiction"],
+      "rating": 8.2,
+      "overview": "...",
+      "availability": {
+        "region": "US",
+        "checked_at": "2026-11-28T06:00:00Z",
+        "link": "https://www.themoviedb.org/movie/603-the-matrix/watch?locale=US",
+        "providers": [{"code": "netflix", "name": "Netflix", "access": ["subscription"], "ad_free": true}],
+        "elsewhere": [],
+        "ad_free": true
+      }
+    }
+  ],
+  "meta": {
+    "linked": true,
+    "limit": 20, "offset": 0, "returned": 1, "total": 1, "next_offset": 20,
+    "region": "US",
+    "unmatched": 1,
+    "pending": 0,
+    "facets": {
+      "services": {"netflix": 41, "max": 22, "hulu": 17},
+      "available": 58,
+      "unavailable": 285,
+      "ad_free": 37
+    }
+  }
+}
+```
+
+`unmatched` and `pending` count stored ratings that are not listed (see
+[Link IMDb Ratings](#link-imdb-ratings)). `facets` count the whole shelf per
+service, by availability and ad-free (`ad_free`), ignoring the `services`,
+`available` and `no_ads` filters. When no ratings are linked the answer is `200` with no items and
+`"linked": false`. Invalid `sort`, `services`, `available` or `no_ads` values
+are `400`.
 
 ### Service Endpoints
 

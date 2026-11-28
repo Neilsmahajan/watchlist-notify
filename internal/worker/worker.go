@@ -1,6 +1,6 @@
 // Package worker runs the scheduled background tasks: refreshing stored
-// streaming availability, syncing linked IMDb lists and sending digest
-// emails. One process runs the selected tasks in a fixed order, so a digest
+// streaming availability, syncing linked IMDb lists, reading linked IMDb
+// ratings and sending digest emails. One process runs the selected tasks in a fixed order, so a digest
 // always sees the availability the same run just refreshed.
 package worker
 
@@ -17,17 +17,20 @@ import (
 const (
 	TaskRefresh = "refresh"
 	TaskIMDb    = "imdb"
+	TaskRatings = "ratings"
 	TaskDigest  = "digest"
 )
 
 // order is the sequence tasks run in, whatever order they were asked for.
 // Each task feeds the next: refresh records what changed for the titles
 // already on watchlists, imdb pulls in list changes (new titles get a
-// baseline, which is not a change to report), and digest reports the result.
-var order = []string{TaskRefresh, TaskIMDb, TaskDigest}
+// baseline, which is not a change to report), ratings reads linked IMDb
+// ratings (newly matched titles get a baseline too, and rated titles never
+// reach a digest on their own), and digest reports the result.
+var order = []string{TaskRefresh, TaskIMDb, TaskRatings, TaskDigest}
 
 // defaultTasks run when no selection is given.
-var defaultTasks = []string{TaskRefresh, TaskIMDb, TaskDigest}
+var defaultTasks = []string{TaskRefresh, TaskIMDb, TaskRatings, TaskDigest}
 
 // Task is one unit of scheduled work.
 type Task interface {

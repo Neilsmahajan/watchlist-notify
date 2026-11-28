@@ -2,9 +2,9 @@
 // database.Service, for unit tests that must run without a database. It
 // reproduces the semantics the application relies on: compare-and-set on
 // snapshots and digest schedules, event de-duplication by ID, per-region
-// projection, the two unique indexes on watchlist items, the conditions on
-// the IMDb sync's writes, the limit on a usage counter, and millisecond time
-// precision.
+// projection, the two unique indexes on watchlist items, the unique index on
+// IMDb ratings, the conditions on the IMDb syncs' writes, the limit on a
+// usage counter, and millisecond time precision.
 package storetest
 
 import (
@@ -35,6 +35,8 @@ type Store struct {
 	deliveries map[deliveryKey]models.DigestDelivery
 	// usage holds the usage counters by key.
 	usage map[string]int
+	// ratings are the imdb_ratings rows, in insertion order.
+	ratings []*models.IMDbRating
 
 	// Err, when set, is returned by every method. It simulates an outage.
 	Err error
@@ -142,6 +144,13 @@ func cloneUser(u *models.User) *models.User {
 	}
 	cp.IMDbAttemptAt = msPtr(u.IMDbAttemptAt)
 	cp.Services = append([]models.ServiceSubscription(nil), u.Services...)
+	if u.IMDbRatings != nil {
+		link := *u.IMDbRatings
+		link.LinkedAt = ms(link.LinkedAt)
+		link.LastAttemptAt, link.LastSyncedAt = msPtr(link.LastAttemptAt), msPtr(link.LastSyncedAt)
+		cp.IMDbRatings = &link
+	}
+	cp.IMDbRatingsAttemptAt = msPtr(u.IMDbRatingsAttemptAt)
 	return &cp
 }
 

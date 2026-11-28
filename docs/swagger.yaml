@@ -15,6 +15,49 @@ definitions:
       next_scheduled_at:
         type: string
     type: object
+  github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink:
+    properties:
+      imdb_user_id:
+        description: IMDbUserID is the IMDb user whose ratings are read (ur…).
+        type: string
+      last_attempt_at:
+        description: LastAttemptAt is when the ratings were last read, successfully
+          or not.
+        type: string
+      last_error:
+        description: LastError is one of the RatingsErr codes, for a client to explain.
+        type: string
+      last_status:
+        description: |-
+          LastStatus is IMDbStatusOK, IMDbStatusPartial, IMDbStatusFailed or
+          IMDbStatusNotFound (the ratings are private).
+        type: string
+      last_synced_at:
+        description: LastSyncedAt is when they were last read completely.
+        type: string
+      linked_at:
+        type: string
+      matched:
+        type: integer
+      pending:
+        type: integer
+      skipped:
+        description: |-
+          Skipped counts rated titles that are neither a film nor a series
+          (episodes, games, podcasts, …). They are not stored.
+        type: integer
+      stored:
+        description: |-
+          Stored counts the user's stored ratings after the last run. Of them,
+          Matched are linked to a TMDb title, Unmatched are titles TMDb has no
+          film or show for, and Pending have not been looked up yet.
+        type: integer
+      total:
+        description: Total is the number of ratings IMDb reported.
+        type: integer
+      unmatched:
+        type: integer
+    type: object
   github_com_neilsmahajan_watchlist-notify_internal_models.IMDbSync:
     properties:
       added:
@@ -83,6 +126,11 @@ definitions:
         type: string
       id:
         type: string
+      imdb_ratings:
+        allOf:
+        - $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink'
+        description: IMDbRatings is present while the user has their IMDb ratings
+          linked.
       imdb_sync:
         allOf:
         - $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbSync'
@@ -312,6 +360,65 @@ definitions:
       name:
         type: string
     type: object
+  github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets:
+    properties:
+      ad_free:
+        description: AdFree counts the titles one of the user's services plays without
+          ads.
+        type: integer
+      available:
+        type: integer
+      services:
+        additionalProperties:
+          type: integer
+        type: object
+      unavailable:
+        type: integer
+    type: object
+  github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedItem:
+    properties:
+      availability:
+        allOf:
+        - $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.Availability'
+        description: Availability is null while the title has no stored snapshot.
+      genres:
+        items:
+          type: string
+        type: array
+      imdb_id:
+        example: tt0133093
+        type: string
+      media_type:
+        example: movie
+        type: string
+      overview:
+        type: string
+      poster_path:
+        type: string
+      rated_at:
+        type: string
+      rating:
+        description: Rating is TMDb's audience rating, not the user's score.
+        example: 8.2
+        type: number
+      runtime:
+        type: integer
+      score:
+        example: 9
+        type: integer
+      title:
+        description: |-
+          Title and the rest come from TMDb; they are empty until the title's
+          metadata has been fetched.
+        example: The Matrix
+        type: string
+      tmdb_id:
+        example: 603
+        type: integer
+      year:
+        example: 1999
+        type: integer
+    type: object
   internal_server.AvailabilityItemResponse:
     properties:
       providers:
@@ -440,6 +547,55 @@ definitions:
         example: 2
         type: integer
     type: object
+  internal_server.IMDbRatingsLinkRequest:
+    properties:
+      source:
+        description: Source is an IMDb user ID (ur…) or an IMDb URL containing one.
+        example: https://www.imdb.com/user/ur12345678/ratings
+        type: string
+    type: object
+  internal_server.IMDbRatingsLinkResponse:
+    properties:
+      imdb_ratings:
+        $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink'
+      result:
+        $ref: '#/definitions/internal_server.IMDbRatingsLinkResult'
+    type: object
+  internal_server.IMDbRatingsLinkResult:
+    properties:
+      complete:
+        description: |-
+          Complete is true when every rating was read and every title matched
+          or found unknown.
+        example: false
+        type: boolean
+      matched:
+        example: 330
+        type: integer
+      pending:
+        example: 10
+        type: integer
+      skipped:
+        description: |-
+          Skipped counts ratings of episodes, games and other titles that are
+          not films or series; they are not stored.
+        example: 3
+        type: integer
+      stored:
+        description: |-
+          Stored counts the user's stored ratings now; Matched of them are on
+          the shelf, Unmatched are titles TMDb does not know, and Pending are
+          still to be matched (the daily sync continues).
+        example: 341
+        type: integer
+      total:
+        description: Total is the number of ratings IMDb reported.
+        example: 344
+        type: integer
+      unmatched:
+        example: 1
+        type: integer
+    type: object
   internal_server.MeResponse:
     properties:
       created_at:
@@ -450,6 +606,11 @@ definitions:
         $ref: '#/definitions/internal_server.Features'
       id:
         type: string
+      imdb_ratings:
+        allOf:
+        - $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbRatingsLink'
+        description: IMDbRatings is present while the user has their IMDb ratings
+          linked.
       imdb_sync:
         allOf:
         - $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_models.IMDbSync'
@@ -488,6 +649,44 @@ definitions:
         type: string
       name:
         type: string
+    type: object
+  internal_server.RatingsListMeta:
+    properties:
+      facets:
+        $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets'
+      limit:
+        type: integer
+      linked:
+        description: |-
+          Linked is false when the user has not linked IMDb ratings; the list is
+          then empty.
+        type: boolean
+      next_offset:
+        type: integer
+      offset:
+        type: integer
+      pending:
+        type: integer
+      region:
+        type: string
+      returned:
+        type: integer
+      total:
+        type: integer
+      unmatched:
+        description: |-
+          Unmatched counts stored ratings of titles TMDb does not know, and
+          Pending ratings not matched to TMDb yet. Neither is listed.
+        type: integer
+    type: object
+  internal_server.RatingsListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedItem'
+        type: array
+      meta:
+        $ref: '#/definitions/internal_server.RatingsListMeta'
     type: object
   internal_server.TonightLimitResponse:
     properties:
@@ -946,6 +1145,109 @@ paths:
       summary: Link a public IMDb list
       tags:
       - Users
+  /api/me/imdb/ratings:
+    delete:
+      description: 'Stops reading the user''s IMDb ratings and deletes every rating
+        stored for them. Unlinking when nothing is linked also succeeds, and deletes
+        any rating left behind. Within 60 seconds of a read of the user''s ratings
+        (by a link request or the daily sync), or of an earlier unlink, the answer
+        is 429 with Retry-After and nothing is changed; likewise linking is refused
+        for 60 seconds after an unlink, while its ratings are deleted. On a 500 send
+        the request again after the Retry-After of the 429 it may get: the link may
+        already be gone, but the stored ratings are not.'
+      responses:
+        "204":
+          description: Unlinked, and the stored ratings deleted
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "429":
+          description: The ratings were read less than a minute ago; still linked
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again
+              type: integer
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "500":
+          description: The link or the ratings could not be removed; try again
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Unlink IMDb ratings
+      tags:
+      - Users
+    put:
+      consumes:
+      - application/json
+      description: 'Links the user''s public IMDb ratings (by user ID, ur…, or a URL
+        containing one) for the Rewatch shelf. The ratings are read now: the titles
+        the user rated and their own score (1-10) and date for each. Films and series
+        are stored, in a collection of their own (the watchlist is never touched);
+        episodes, games and other kinds of title are counted as skipped. Titles are
+        matched to TMDb, highest score first, within the time the request has; the
+        daily sync matches the rest and keeps the ratings in step once a day from
+        then on. A rating is removed only after two complete daily reads at least
+        12 hours apart no longer had it. IMDb does not permit public or commercial
+        use of its data, so this is strictly opt-in and stores only the user''s own
+        scores and dates against IMDb title IDs; everything else comes from TMDb.
+        A link request within 60 seconds of a read of the user''s ratings (by an earlier
+        request or by the daily sync) is refused with 429. Linking another IMDb user
+        replaces the ratings stored for the previous one: they stay in place until
+        the new link is stored, and are deleted after.'
+      parameters:
+      - description: The IMDb user ID or URL
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_server.IMDbRatingsLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The stored link and what the first read did
+          schema:
+            $ref: '#/definitions/internal_server.IMDbRatingsLinkResponse'
+        "400":
+          description: Not an IMDb user ID or URL; or more than 5000 ratings
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "404":
+          description: The user's ratings are not public on IMDb
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "429":
+          description: The ratings were read less than 60 seconds ago
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again
+              type: integer
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "500":
+          description: The link could not be stored
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "502":
+          description: IMDb could not be reached
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "503":
+          description: IMDb ratings are not configured on this server
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Link public IMDb ratings
+      tags:
+      - Users
   /api/me/notifications/test:
     post:
       consumes:
@@ -1132,6 +1434,74 @@ paths:
       summary: Update streaming service subscriptions
       tags:
       - Services
+  /api/ratings:
+    get:
+      description: The titles the user rated on IMDb (see PUT /api/me/imdb/ratings),
+        with their own score and when they gave it, TMDb's metadata and streaming
+        availability in the user's region. Ratings not matched to a TMDb title are
+        not listed; meta counts them. Empty, with linked false, when no ratings are
+        linked. Facets count the shelf per service, by availability and ad-free, ignoring
+        the service, availability and no_ads filters.
+      parameters:
+      - default: 20
+        description: Number of titles to return (0 for all, max 1000)
+        in: query
+        name: limit
+        type: integer
+      - default: 0
+        description: Number of titles to skip
+        in: query
+        name: offset
+        type: integer
+      - description: Keep titles streaming on any of these service codes, comma-separated
+          (service is accepted too)
+        in: query
+        name: services
+        type: string
+      - description: true keeps only titles streaming on one of the user's active
+          services
+        in: query
+        name: available
+        type: boolean
+      - description: true keeps only titles that one of the user's services plays
+          without ads, given the plans the user declared (see PATCH /api/me/services)
+        in: query
+        name: no_ads
+        type: boolean
+      - default: -score
+        description: -score (the user's score, default), score, -rating, rating (TMDb's),
+          -rated_at, rated_at, title
+        in: query
+        name: sort
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Rated titles with pagination metadata and facets
+          headers:
+            Server-Timing:
+              description: db, tmdb and total durations in milliseconds
+              type: string
+          schema:
+            $ref: '#/definitions/internal_server.RatingsListResponse'
+        "400":
+          description: Invalid query parameters
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+        "500":
+          description: Failed to fetch ratings
+          schema:
+            $ref: '#/definitions/internal_server.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List rated titles (Rewatch shelf)
+      tags:
+      - Ratings
   /api/recommendations/tonight:
     post:
       consumes:
