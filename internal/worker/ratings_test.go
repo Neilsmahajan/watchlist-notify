@@ -321,3 +321,80 @@ func (r *recordingRefresher) RefreshAll(ctx context.Context, refs []models.Title
 	r.deadlines = append(r.deadlines, has)
 	return availability.Summary{Titles: len(refs), Refreshed: len(refs)}, nil
 }
+
+// deadlineStore records the deadline of each listing and claim.
+type deadlineStore struct {
+	*storetest.Store
+	list, claim []time.Duration // time left at the call; -1 for none
+}
+
+func timeLeft(ctx context.Context) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		return time.Until(deadline)
+	}
+	return -1
+}
+
+func (s *deadlineStore) ListIMDbRatingsLinkedUsers(ctx context.Context, attemptedBefore time.Time) ([]*models.User, error) {
+	s.list = append(s.list, timeLeft(ctx))
+	return s.Store.ListIMDbRatingsLinkedUsers(ctx, attemptedBefore)
+}
+
+func (s *deadlineStore) ClaimIMDbRatingsAttempt(ctx context.Context, userID primitive.ObjectID, now time.Time, minGap time.Duration) (bool, error) {
+	s.claim = append(s.claim, timeLeft(ctx))
+	return s.Store.ClaimIMDbRatingsAttempt(ctx, userID, now, minGap)
+}
+
+// A database that stops answering must not hold the job until Cloud Run
+// kills it: the listing and every claim have their own deadline, and the
+// whole task one of ratingsWorstCase, even under a context without one.
+func TestRatingsTaskBoundsItsDatabaseCalls(t *testing.T) {
+	w := newRatingsWorld(t)
+	w.link("alice@example.com", "US", "ur0000001", 0, "tt0000603")
+	w.link("bob@example.com", "US", "ur0000002", 0, "tt0000604")
+	store := &deadlineStore{Store: w.store}
+	w.task.Store = store
+	var paused []time.Duration
+	w.task.Sleep = func(ctx context.Context, _ time.Duration) { paused = append(paused, timeLeft(ctx)) }
+
+	if err := w.task.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	within := func(what string, got []time.Duration, want time.Duration, calls int) {
+		t.Helper()
+		if len(got) != calls {
+			t.Fatalf("%s: %d calls, want %d", what, len(got), calls)
+		}
+		for _, left := range got {
+			if left <= 0 || left > want {
+				t.Errorf("%s ran with %v left; want a deadline of at most %v", what, left, want)
+			}
+		}
+	}
+	within("listing", store.list, ratingsListTimeout, 1)
+	within("claim", store.claim, ratingsClaimTimeout, 2)
+	within("the task", paused, ratingsWorstCase, 1)
+	if paused[0] < ratingsWorstCase-time.Minute {
+		t.Errorf("the task had %v left at the pause; want about %v", paused[0], ratingsWorstCase)
+	}
+}
+
+// A hung listing fails the task once its deadline passes, instead of
+// waiting for the job's.
+func TestRatingsTaskFailsWhenTheListingHangs(t *testing.T) {
+	w := newRatingsWorld(t)
+	w.link("alice@example.com", "US", "ur0000001", 0, "tt0000603")
+	w.store.Stall["ListIMDbRatingsLinkedUsers"] = true
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond) // stands in for ratingsListTimeout
+	defer cancel()
+
+	err := w.task.Run(ctx)
+
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Run = %v; want the listing's deadline", err)
+	}
+	if len(w.imdb.read) != 0 {
+		t.Error("read IMDb without a list of users")
+	}
+}

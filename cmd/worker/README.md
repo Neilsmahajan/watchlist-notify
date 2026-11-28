@@ -202,10 +202,10 @@ users are taken longest wait first, so nobody is left out twice in a row. One
 user gets at most 2 minutes; a daily sync of a few hundred titles takes
 seconds, because only titles nobody has listed before are asked of TMDb. At
 worst the task runs about 7 minutes (422 s: the sums are next to the budgets
-in `internal/worker/imdb.go`). With the `ratings` task (at most 302 s) and the
-refresh of rated titles (at most 180 s) that is 904 s of budgeted work
+in `internal/worker/imdb.go`). With the `ratings` task (at most 322 s) and the
+refresh of rated titles (at most 180 s) that is 924 s of budgeted work
 (`internal/worker/budget.go`), which leaves the watchlist refresh and the
-digest about 15 minutes. If `deferred` is ever above zero day after
+digest about 14.5 minutes. If `deferred` is ever above zero day after
 day, raise `TASK_TIMEOUT` and the budget in `internal/worker/imdb.go`
 together; a test fails when the two no longer agree.
 
@@ -264,8 +264,10 @@ Logs carry user IDs and counts, never IMDb user IDs, email addresses or
 titles: a `ratings: user synced` line per user and a `ratings summary` line.
 
 **Time.** The task stops starting users after 3 minutes, pauses 2 seconds
-between users and gives one user at most 60 seconds (302 s at worst, with the
-status write and baselines). `IMDB_SYNC_MODE=dry-run` covers this task too,
+between users and gives one user at most 60 seconds (322 s at worst, with the
+listing, the claim, the status write and baselines). Every database call has
+its own deadline and the task as a whole stops at 322 s, so a database that
+stops answering cannot hold the job until Cloud Run kills it. `IMDB_SYNC_MODE=dry-run` covers this task too,
 with the same caveat: the read is not recorded, so a dry run does not count
 against the once-a-day limit and is for checking a deploy, not a schedule.
 

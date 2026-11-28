@@ -7,13 +7,13 @@ import "time"
 // themselves and the rest must fit in what is left:
 //
 //	 422 s  imdbWorstCase (imdb.go)
-//	 302 s  ratingsWorstCase (ratings.go)
+//	 322 s  ratingsWorstCase (ratings.go)
 //	 180 s  ratedRefreshBudget (refresh.go): availability of rated titles
 //	------
-//	 904 s  budgetedWorstCase, about 15 minutes
+//	 924 s  budgetedWorstCase, about 15 minutes
 //
 // The job is deployed with a task timeout of 1800 s (JobTaskTimeout, set in
-// scripts/release-worker.sh). That leaves 896 s, about 15 minutes, for the
+// scripts/release-worker.sh). That leaves 876 s, about 14.5 minutes, for the
 // watchlist refresh and the digest, which have no budget of their own: the
 // refresh of every watchlist title takes a couple of minutes today and the
 // digest less. A test checks that the script and these numbers still agree.

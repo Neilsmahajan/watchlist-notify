@@ -591,8 +591,8 @@ func TestJobTaskTimeoutCoversTheBudgetedTasks(t *testing.T) {
 	// budget.go) state these.
 	for name, c := range map[string]struct{ got, want time.Duration }{
 		"imdb":     {imdbWorstCase, 422 * time.Second},
-		"ratings":  {ratingsWorstCase, 302 * time.Second},
-		"budgeted": {budgetedWorstCase, 904 * time.Second},
+		"ratings":  {ratingsWorstCase, 322 * time.Second},
+		"budgeted": {budgetedWorstCase, 924 * time.Second},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s worst case = %v; the comments say %v", name, c.got, c.want)

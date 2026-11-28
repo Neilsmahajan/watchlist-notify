@@ -18,19 +18,26 @@ const RatingsSyncMinGap = IMDbSyncMinGap
 
 // The longest the ratings task can run:
 //
+//	 15 s  ratingsListTimeout: listing the users who are due
 //	180 s  ratingsTaskBudget: the last user is started just before it is up
 //	  2 s  ratingsPause before that user
+//	  5 s  ratingsClaimTimeout: claiming that user's read
 //	 60 s  ratingsUserTimeout: that user's read, lookups and writes
 //	 15 s  ratingsWriteTimeout: storing that user's status
 //	 45 s  ratingsBaselineBudget: availability for newly matched titles
 //	-----
-//	302 s  ratingsWorstCase, about 5 minutes
+//	322 s  ratingsWorstCase, about 5 and a half minutes
 //
+// Every database call has its own deadline, and Run puts the whole task
+// under ratingsWorstCase as well, so a database that stops answering costs
+// the job no more than this sum and the digest after it still runs.
 // One user's writes must land within ratingsync.Lease (45 s) of the claim,
 // so the per-user timeout needs little more than that. The read is the
 // rated titles (250 a page) and their scores (250 a request): 4 requests
 // for a few hundred ratings, 40 at the most (imdb.MaxRatings).
 const (
+	ratingsListTimeout    = 15 * time.Second
+	ratingsClaimTimeout   = 5 * time.Second
 	ratingsTaskBudget     = 3 * time.Minute
 	ratingsPause          = 2 * time.Second
 	ratingsUserTimeout    = 60 * time.Second
@@ -38,7 +45,8 @@ const (
 	ratingsLookupBudget   = 30 * time.Second
 	ratingsWriteTimeout   = 15 * time.Second
 	ratingsBaselineBudget = 45 * time.Second
-	ratingsWorstCase      = ratingsTaskBudget + ratingsPause + ratingsUserTimeout + ratingsWriteTimeout + ratingsBaselineBudget
+	ratingsWorstCase      = ratingsListTimeout + ratingsTaskBudget + ratingsPause + ratingsClaimTimeout +
+		ratingsUserTimeout + ratingsWriteTimeout + ratingsBaselineBudget
 )
 
 // RatingsStore is the persistence the ratings task needs besides the sync's.
@@ -107,8 +115,14 @@ func (t *RatingsTask) Run(ctx context.Context) error {
 		budget = ratingsTaskBudget
 	}
 	started := now()
+	// The task's own deadline: the sum above, whatever the job's context
+	// allows. With a shorter Budget the last user still ends well within it.
+	ctx, cancelTask := context.WithTimeout(ctx, ratingsWorstCase)
+	defer cancelTask()
 
-	users, err := t.Store.ListIMDbRatingsLinkedUsers(ctx, started.Add(-RatingsSyncMinGap))
+	listCtx, cancelList := context.WithTimeout(ctx, ratingsListTimeout)
+	users, err := t.Store.ListIMDbRatingsLinkedUsers(listCtx, started.Add(-RatingsSyncMinGap))
+	cancelList()
 	if err != nil {
 		return fmt.Errorf("list users with linked ratings: %w", err)
 	}
@@ -132,7 +146,9 @@ func (t *RatingsTask) Run(ctx context.Context) error {
 		}
 		claimedAt := now()
 		if !t.DryRun {
-			claimed, err := t.Store.ClaimIMDbRatingsAttempt(ctx, user.ID, claimedAt, RatingsSyncMinGap)
+			claimCtx, cancelClaim := context.WithTimeout(ctx, ratingsClaimTimeout)
+			claimed, err := t.Store.ClaimIMDbRatingsAttempt(claimCtx, user.ID, claimedAt, RatingsSyncMinGap)
+			cancelClaim()
 			if err != nil {
 				sum.failed++
 				logger.Warn("ratings: claim failed", "user_id", user.ID.Hex(), "error", err.Error())
@@ -263,8 +279,15 @@ func (t *RatingsTask) syncUser(ctx context.Context, user *models.User, claimedAt
 		return res
 	}
 
+	// The status is stored even when the run is being cancelled, but not past
+	// the task's deadline.
 	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), ratingsWriteTimeout)
 	defer cancelWrite()
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancelDeadline context.CancelFunc
+		writeCtx, cancelDeadline = context.WithDeadline(writeCtx, deadline)
+		defer cancelDeadline()
+	}
 	stored, err := t.Store.UpdateIMDbRatingsLink(writeCtx, user.ID, res.State)
 	switch {
 	case err != nil:
