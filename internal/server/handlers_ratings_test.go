@@ -14,6 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/neilsmahajan/watchlist-notify/internal/models"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
+	"github.com/neilsmahajan/watchlist-notify/internal/storetest"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // --- fakes and harness for the IMDb ratings endpoints ---
@@ -387,9 +389,69 @@ func TestUnlinkIMDbRatingsDeletesTheRatings(t *testing.T) {
 		t.Errorf("GET /api/me imdb_ratings = %v after unlinking", v)
 	}
 
-	// Unlinking again succeeds and changes nothing.
+	// The unlink holds the lockout while it deletes: no link and no second
+	// unlink for a minute.
+	h.json(h.linkRatings(testRater), http.StatusTooManyRequests)
+	h.json(h.request(http.MethodDelete, "/api/me/imdb/ratings", ""), http.StatusTooManyRequests)
+	if n := h.reader.readCount(); n != 1 {
+		t.Errorf("IMDb read %d times, want 1", n)
+	}
+
+	// After it, unlinking again succeeds and changes nothing, and linking
+	// works again.
+	h.rewindRatings(time.Minute)
 	if rec := h.request(http.MethodDelete, "/api/me/imdb/ratings", ""); rec.Code != http.StatusNoContent {
 		t.Errorf("second unlink: status = %d, want 204", rec.Code)
+	}
+	h.rewindRatings(time.Minute)
+	h.json(h.linkRatings(testRater), http.StatusOK)
+}
+
+// deletingStore runs a hook while an unlink deletes the ratings.
+type deletingStore struct {
+	*storetest.Store
+	duringDelete func()
+}
+
+func (s *deletingStore) DeleteIMDbRatings(ctx context.Context, userID primitive.ObjectID) (int, error) {
+	if s.duringDelete != nil {
+		s.duringDelete()
+	}
+	return s.Store.DeleteIMDbRatings(ctx, userID)
+}
+
+// A link request that arrives while an unlink deletes the ratings is refused:
+// if it could claim, store its link and write rows, the delete would take its
+// rows and leave the new link with an empty shelf.
+func TestUnlinkIMDbRatingsRefusesALinkWhileItDeletes(t *testing.T) {
+	h := newRatingsHarness(t)
+	h.reader.put(testRater, fakeRating{ttID(603), "movie", 9})
+	h.reader.put(otherRater, fakeRating{ttID(605), "movie", 7})
+	h.json(h.linkRatings(testRater), http.StatusOK)
+	h.rewindRatings(time.Hour)
+	var during *httptest.ResponseRecorder
+	h.server.db = &deletingStore{Store: h.store, duringDelete: func() {
+		during = h.linkRatings(otherRater)
+	}}
+
+	if rec := h.request(http.MethodDelete, "/api/me/imdb/ratings", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink: status = %d, want 204; body: %s", rec.Code, rec.Body)
+	}
+
+	if during == nil || during.Code != http.StatusTooManyRequests {
+		t.Fatalf("link during the delete: %v; want 429", during)
+	}
+	if link, rows := h.storedLink(), h.rows(); link != nil || len(rows) != 0 {
+		t.Errorf("after the unlink: link %+v, rows %v; want neither", link, rows)
+	}
+	if n := h.reader.readCount(); n != 1 {
+		t.Errorf("IMDb read %d times, want 1 (the refused link reads nothing)", n)
+	}
+}
+
+func TestUnlinkIMDbRatingsDeletesWellWithinItsLockout(t *testing.T) {
+	if ratingsUnlinkDeleteTimeout >= imdbLinkMinGap/2 {
+		t.Errorf("the unlink's delete may take %v of a %v lockout", ratingsUnlinkDeleteTimeout, imdbLinkMinGap)
 	}
 }
 
@@ -428,6 +490,7 @@ func TestUnlinkIMDbRatingsThatCannotDeleteTheRowsCanBeRepeated(t *testing.T) {
 	}
 
 	delete(h.store.Fail, "DeleteIMDbRatings")
+	h.rewindRatings(time.Minute) // past the failed unlink's lockout
 	if rec := h.request(http.MethodDelete, "/api/me/imdb/ratings", ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("retry: status = %d, want 204", rec.Code)
 	}

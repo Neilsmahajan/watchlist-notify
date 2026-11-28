@@ -354,8 +354,8 @@ func TestIMDbRatingsLink(t *testing.T) {
 		t.Errorf("link after the updates = %+v", got)
 	}
 
-	// Unlinking is refused inside the lockout, then removes the link and keeps
-	// the throttle.
+	// Unlinking is refused inside the lockout, then removes the link and
+	// takes the lockout itself, so a second unlink right after is refused too.
 	if ok, err := srv.UnlinkIMDbRatings(ctx, user.ID, attempt.Add(59*time.Second), time.Minute); err != nil || ok {
 		t.Errorf("unlinking inside the lockout: %v, %v; want refused", ok, err)
 	}
@@ -365,17 +365,25 @@ func TestIMDbRatingsLink(t *testing.T) {
 	if ok, err := srv.UnlinkIMDbRatings(ctx, primitive.NewObjectID(), far, time.Minute); err != nil || ok {
 		t.Errorf("unlinking an unknown user: %v, %v; want false", ok, err)
 	}
-	for i := 0; i < 2; i++ {
-		if ok, err := srv.UnlinkIMDbRatings(ctx, user.ID, attempt.Add(time.Minute), time.Minute); err != nil || !ok {
-			t.Fatalf("UnlinkIMDbRatings, call %d: %v, %v", i+1, ok, err)
-		}
+	unlinkedAt := attempt.Add(time.Minute)
+	if ok, err := srv.UnlinkIMDbRatings(ctx, user.ID, unlinkedAt, time.Minute); err != nil || !ok {
+		t.Fatalf("UnlinkIMDbRatings: %v, %v", ok, err)
 	}
 	unlinked := load()
 	if unlinked.IMDbRatings != nil {
 		t.Errorf("link survived unlinking: %+v", unlinked.IMDbRatings)
 	}
-	if unlinked.IMDbRatingsAttemptAt == nil || !unlinked.IMDbRatingsAttemptAt.Equal(attempt) {
-		t.Errorf("imdb_ratings_attempt_at after unlinking = %v, want %v", unlinked.IMDbRatingsAttemptAt, attempt)
+	if unlinked.IMDbRatingsAttemptAt == nil || !unlinked.IMDbRatingsAttemptAt.Equal(unlinkedAt) {
+		t.Errorf("imdb_ratings_attempt_at after unlinking = %v, want %v", unlinked.IMDbRatingsAttemptAt, unlinkedAt)
+	}
+	if ok, err := srv.ClaimIMDbRatingsAttempt(ctx, user.ID, unlinkedAt.Add(59*time.Second), time.Minute); err != nil || ok {
+		t.Errorf("a claim inside the unlink's lockout: %v, %v; want refused", ok, err)
+	}
+	if ok, err := srv.UnlinkIMDbRatings(ctx, user.ID, unlinkedAt.Add(59*time.Second), time.Minute); err != nil || ok {
+		t.Errorf("a second unlink inside the lockout: %v, %v; want refused", ok, err)
+	}
+	if ok, err := srv.UnlinkIMDbRatings(ctx, user.ID, unlinkedAt.Add(time.Minute), time.Minute); err != nil || !ok {
+		t.Errorf("unlinking again after the lockout: %v, %v; want done", ok, err)
 	}
 	if listed(far, user.ID) {
 		t.Error("an unlinked user is due")

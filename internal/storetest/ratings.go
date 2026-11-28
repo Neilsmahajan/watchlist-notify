@@ -145,6 +145,7 @@ func (s *Store) UnlinkIMDbRatings(ctx context.Context, userID primitive.ObjectID
 		return false, nil
 	}
 	u.IMDbRatings = nil
+	u.IMDbRatingsAttemptAt = msPtr(&now) // the unlink takes the lockout
 	s.Writes++
 	return true, nil
 }

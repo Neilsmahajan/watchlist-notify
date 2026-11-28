@@ -28,11 +28,15 @@ const (
 	// ratingsLinkPrepareTimeout bounds clearing what an earlier link left:
 	// the rows of another IMDb user, or the missing marks.
 	ratingsLinkPrepareTimeout = 3 * time.Second
+	// ratingsUnlinkDeleteTimeout bounds deleting the ratings after an unlink.
+	// The unlink holds the lockout (imdbLinkMinGap) while it deletes, so no
+	// new link can write rows meanwhile; the delete must end well within it.
+	ratingsUnlinkDeleteTimeout = 20 * time.Second
 )
 
 // msgRatingsLockedOut is the 429 of a ratings link or unlink inside the
 // lockout of a read.
-const msgRatingsLockedOut = "Your IMDb ratings were read a moment ago. Try again in a minute."
+const msgRatingsLockedOut = "Your IMDb ratings were read or unlinked a moment ago. Try again in a minute."
 
 // msgRatingsNotPublic is the 404 of a link to ratings IMDb will not show.
 const msgRatingsNotPublic = "IMDb does not show the ratings of that user publicly. Make your ratings public on IMDb (Account settings, then Privacy), then try again."
@@ -216,7 +220,7 @@ func (s *Server) linkIMDbRatingsHandler(c *gin.Context) {
 
 // unlinkIMDbRatingsHandler godoc
 // @Summary Unlink IMDb ratings
-// @Description Stops reading the user's IMDb ratings and deletes every rating stored for them. Unlinking when nothing is linked also succeeds, and deletes any rating left behind. Within 60 seconds of a read of the user's ratings (by a link request or the daily sync) the answer is 429 with Retry-After and nothing is changed. On a 500 send the request again: the link may already be gone, but the stored ratings are not.
+// @Description Stops reading the user's IMDb ratings and deletes every rating stored for them. Unlinking when nothing is linked also succeeds, and deletes any rating left behind. Within 60 seconds of a read of the user's ratings (by a link request or the daily sync), or of an earlier unlink, the answer is 429 with Retry-After and nothing is changed; likewise linking is refused for 60 seconds after an unlink, while its ratings are deleted. On a 500 send the request again after the Retry-After of the 429 it may get: the link may already be gone, but the stored ratings are not.
 // @Tags Users
 // @Security BearerAuth
 // @Success 204 "Unlinked, and the stored ratings deleted"
@@ -242,7 +246,8 @@ func (s *Server) unlinkIMDbRatingsHandler(c *gin.Context) {
 	}
 	// The write makes the lockout check itself, atomically: a read claimed
 	// since the check above may be writing rows, under a lease that rests on
-	// the link staying as it is.
+	// the link staying as it is. It also takes the lockout, so no link can be
+	// claimed, stored and written while the rows are deleted below.
 	unlinked, err := s.db.UnlinkIMDbRatings(ctx, user.ID, start, imdbLinkMinGap)
 	if err != nil {
 		log.Printf("imdb ratings unlink failed: %v", err)
@@ -253,10 +258,14 @@ func (s *Server) unlinkIMDbRatingsHandler(c *gin.Context) {
 		locked(imdbLinkMinGap)
 		return
 	}
-	// The link is gone, so no read can start a lease for it any more; the
-	// rows go now. If this fails the request is repeated: an unlinked user's
-	// rows are never shown, and the next unlink deletes them.
-	if _, err := s.db.DeleteIMDbRatings(ctx, user.ID); err != nil {
+	// The link is gone and the lockout is this unlink's: the rows go now, all
+	// of them, on a clock of their own that ends well within the lockout (a
+	// client that hangs up must not stop the opt-out halfway). If this fails
+	// the request is repeated: an unlinked user's rows are never shown, and
+	// the next unlink deletes them.
+	delCtx, cancelDel := context.WithTimeout(context.WithoutCancel(ctx), min(ratingsUnlinkDeleteTimeout, imdbLinkMinGap-time.Since(start)))
+	defer cancelDel()
+	if _, err := s.db.DeleteIMDbRatings(delCtx, user.ID); err != nil {
 		log.Printf("imdb ratings unlink: deleting the ratings failed: %v", err)
 		jsonError(c, http.StatusInternalServerError, "unlinked, but the stored ratings could not be deleted; try again")
 		return

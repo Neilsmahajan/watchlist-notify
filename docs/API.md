@@ -639,10 +639,15 @@ Succeeds when nothing is linked.
 
 **Errors:**
 
-- `429` the ratings were read less than 60 seconds ago; still linked
-  (`Retry-After`)
-- `500` the link or the ratings could not be removed; send the request again.
-  Ratings of a user who is no longer linked are never listed.
+- `429` the ratings were read, or unlinked, less than 60 seconds ago; still
+  linked (`Retry-After`)
+- `500` the link or the ratings could not be removed; send the request again
+  (after the minute an unlink holds, see below). Ratings of a user who is no
+  longer linked are never listed.
+
+An unlink holds the same 60-second lockout as a read: while it deletes the
+ratings, linking them again is refused with `429`, so a new link's ratings
+can never be deleted by the unlink before it.
 
 #### Update User Preferences
 

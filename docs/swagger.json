@@ -570,7 +570,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stops reading the user's IMDb ratings and deletes every rating stored for them. Unlinking when nothing is linked also succeeds, and deletes any rating left behind. Within 60 seconds of a read of the user's ratings (by a link request or the daily sync) the answer is 429 with Retry-After and nothing is changed. On a 500 send the request again: the link may already be gone, but the stored ratings are not.",
+                "description": "Stops reading the user's IMDb ratings and deletes every rating stored for them. Unlinking when nothing is linked also succeeds, and deletes any rating left behind. Within 60 seconds of a read of the user's ratings (by a link request or the daily sync), or of an earlier unlink, the answer is 429 with Retry-After and nothing is changed; likewise linking is refused for 60 seconds after an unlink, while its ratings are deleted. On a 500 send the request again after the Retry-After of the 429 it may get: the link may already be gone, but the stored ratings are not.",
                 "tags": [
                     "Users"
                 ],

@@ -92,8 +92,11 @@ func (s *service) UpdateIMDbRatingsLink(ctx context.Context, userID primitive.Ob
 // that claimed its read a moment ago may be writing the user's ratings, and
 // relies on the link not changing for as long as its lease lasts.
 //
-// The stored ratings are not touched here; the caller deletes them once the
-// link is gone. The read throttle (imdb_ratings_attempt_at) stays.
+// In the same update the unlink takes the lockout itself: it sets
+// imdb_ratings_attempt_at to now, as a claim would. No link request can then
+// claim a read, store a link and write rows for lockout, which is the time
+// the caller has to delete the stored ratings without deleting a new link's.
+// The stored ratings are not touched here.
 func (s *service) UnlinkIMDbRatings(ctx context.Context, userID primitive.ObjectID, now time.Time, lockout time.Duration) (bool, error) {
 	collection := s.db.Database(databaseName).Collection(collUsers)
 	res, err := collection.UpdateOne(ctx, bson.M{
@@ -101,7 +104,7 @@ func (s *service) UnlinkIMDbRatings(ctx context.Context, userID primitive.Object
 		"$or": notAttemptedSinceOn(fieldIMDbRatingsAttemptAt, now.Add(-lockout)),
 	}, bson.M{
 		"$unset": bson.M{"imdb_ratings": ""},
-		"$set":   bson.M{"updated_at": time.Now()},
+		"$set":   bson.M{"updated_at": time.Now(), fieldIMDbRatingsAttemptAt: now},
 	})
 	if err != nil {
 		return false, err
