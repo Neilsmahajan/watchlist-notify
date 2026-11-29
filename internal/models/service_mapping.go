@@ -23,37 +23,43 @@ const notAService = ""
 
 // providerIDs maps TMDb provider IDs to service codes.
 var providerIDs = map[int]string{
-	8:    ServiceNetflix,       // Netflix
-	175:  ServiceNetflix,       // Netflix Kids
-	1796: ServiceNetflix,       // Netflix Standard with Ads
-	9:    ServicePrimeVideo,    // Amazon Prime Video
-	2100: ServicePrimeVideo,    // Amazon Prime Video with Ads
-	15:   ServiceHulu,          // Hulu
-	337:  ServiceDisneyPlus,    // Disney Plus
-	1899: ServiceMax,           // HBO Max (was "Max")
-	384:  ServiceMax,           // HBO Max (legacy ID)
-	531:  ServiceParamountPlus, // Paramount Plus
-	1770: ServiceParamountPlus, // Paramount+ with Showtime
-	2303: ServiceParamountPlus, // Paramount Plus Premium
-	2616: ServiceParamountPlus, // Paramount Plus Essential
-	386:  ServicePeacock,       // Peacock Premium
-	387:  ServicePeacock,       // Peacock Premium Plus
-	350:  ServiceAppleTVPlus,   // Apple TV (was "Apple TV Plus")
-	300:  ServicePlutoTV,       // Pluto TV
-	73:   ServiceTubi,          // Tubi TV
-	207:  ServiceRokuChannel,   // The Roku Channel
-	538:  ServicePlex,          // Plex
-	34:   ServiceMGMPlus,       // MGM Plus
-	283:  ServiceCrunchyroll,   // Crunchyroll
-	43:   ServiceStarz,         // Starz
-	526:  ServiceAMCPlus,       // AMC+
-	1768: ServiceESPNPlus,      // ESPN Plus
-	520:  ServiceDiscoveryPlus, // Discovery+
+	8:    ServiceNetflix,        // Netflix
+	175:  ServiceNetflix,        // Netflix Kids
+	1796: ServiceNetflix,        // Netflix Standard with Ads
+	9:    ServicePrimeVideo,     // Amazon Prime Video
+	2100: ServicePrimeVideo,     // Amazon Prime Video with Ads
+	15:   ServiceHulu,           // Hulu
+	337:  ServiceDisneyPlus,     // Disney Plus
+	1899: ServiceMax,            // HBO Max (was "Max")
+	384:  ServiceMax,            // HBO Max (legacy ID)
+	531:  ServiceParamountPlus,  // Paramount Plus
+	1770: ServiceParamountPlus,  // Paramount+ with Showtime
+	2303: ServiceParamountPlus,  // Paramount Plus Premium
+	2616: ServiceParamountPlus,  // Paramount Plus Essential
+	386:  ServicePeacock,        // Peacock Premium
+	387:  ServicePeacock,        // Peacock Premium Plus
+	350:  ServiceAppleTVPlus,    // Apple TV (was "Apple TV Plus")
+	300:  ServicePlutoTV,        // Pluto TV
+	73:   ServiceTubi,           // Tubi TV
+	207:  ServiceRokuChannel,    // The Roku Channel
+	538:  ServicePlex,           // Plex
+	34:   ServiceMGMPlus,        // MGM Plus
+	283:  ServiceCrunchyroll,    // Crunchyroll
+	43:   ServiceStarz,          // Starz
+	526:  ServiceAMCPlus,        // AMC+
+	1768: ServiceESPNPlus,       // ESPN Plus
+	520:  ServiceDiscoveryPlus,  // Discovery+
+	188:  ServiceYouTubePremium, // YouTube Premium (originals)
+	235:  ServiceYouTubePremium, // YouTube Free: Premium plays these ad-free
+	1963: ServiceXumoPlay,       // Xumo Play
+	332:  ServiceFandangoFree,   // Fandango at Home Free (was Vudu Free)
 
 	// Storefronts that share a name with a subscription service. They only
 	// ever appear as rent/buy offers, and must not match by name.
-	2:  notAService, // Apple TV Store (rent/buy)
-	10: notAService, // Amazon Video (rent/buy)
+	2:   notAService, // Apple TV Store (rent/buy)
+	10:  notAService, // Amazon Video (rent/buy)
+	192: notAService, // YouTube (movie store, rent/buy)
+	7:   notAService, // Fandango At Home (store, rent/buy)
 }
 
 // providerNames maps normalized TMDb provider names to service codes. It is
@@ -91,6 +97,11 @@ var providerNames = map[string]string{
 	"amcplus":                   ServiceAMCPlus,
 	"espnplus":                  ServiceESPNPlus,
 	"discoveryplus":             ServiceDiscoveryPlus,
+	"youtubepremium":            ServiceYouTubePremium,
+	"youtubefree":               ServiceYouTubePremium,
+	"xumoplay":                  ServiceXumoPlay,
+	"fandangoathomefree":        ServiceFandangoFree,
+	"vudufree":                  ServiceFandangoFree,
 }
 
 var (

@@ -813,8 +813,8 @@ PATCH /api/me/services
 
 **Supported Service Codes:**
 
-- `netflix`, `max`, `prime-video`, `apple-tv-plus`, `disney-plus`
-- `hulu`, `paramount-plus`, `peacock`, `crunchyroll`, `tubi`
+- `netflix`, `max`, `prime_video`, `apple_tv_plus`, `disney_plus`
+- `hulu`, `paramount_plus`, `peacock`, `crunchyroll`, `tubi`, `youtube_premium`
 - See `/api/me/services` for complete list
 
 ---

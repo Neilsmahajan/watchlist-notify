@@ -26,6 +26,15 @@ func TestMapProvider(t *testing.T) {
 		{"peacock premium plus", 387, "Peacock Premium Plus", ServicePeacock, true},
 		{"netflix with ads", 1796, "Netflix Standard with Ads", ServiceNetflix, true},
 
+		// YouTube: Premium and the free catalog it plays ad-free are one
+		// service; the movie store is not.
+		{"youtube premium", 188, "YouTube Premium", ServiceYouTubePremium, true},
+		{"youtube free", 235, "YouTube Free", ServiceYouTubePremium, true},
+		{"youtube store", 192, "YouTube", "", false},
+		{"xumo play", 1963, "Xumo Play", ServiceXumoPlay, true},
+		{"fandango free", 332, "Fandango at Home Free", ServiceFandangoFree, true},
+		{"fandango store", 7, "Fandango At Home", "", false},
+
 		// Unknown IDs fall back to the normalised name.
 		{"name fallback", 999001, "Netflix", ServiceNetflix, true},
 		{"name fallback ignores case and punctuation", 999002, "  DISNEY+ ", ServiceDisneyPlus, true},

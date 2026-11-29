@@ -48,13 +48,18 @@ var accessOrder = []string{
 // adFree reports whether a provider the user has plays a title without ads:
 // the title is on its subscription tier, the service is a paid one, and the
 // user has not said their plan has ads. Free, ad-supported services (Pluto TV,
-// Tubi, ...) always play ads.
+// Tubi, ...) always play ads. A subscription that covers its provider's free
+// catalog (YouTube Premium) plays free and ad-supported offers ad-free too.
 func adFree(p Provider, adPlans map[string]bool) bool {
 	if p.Code == "" || adPlans[p.Code] || models.ServiceAccessFor(p.Code) != models.ServiceAccessSubscription {
 		return false
 	}
+	coversFreeTier := models.FreeTierAdFree(p.Code)
 	for _, access := range p.Access {
 		if access == models.AccessSubscription {
+			return true
+		}
+		if coversFreeTier && (access == models.AccessFree || access == models.AccessAds) {
 			return true
 		}
 	}

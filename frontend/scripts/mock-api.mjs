@@ -73,6 +73,9 @@ const CATALOG = [
   ["amc_plus", "AMC+", "subscription", "/wsCUflcmL4dCkzBUaGP8cj1cTkh.png"],
   ["espn_plus", "ESPN+", "subscription", "/vred6xlUjlo9TL2NlmutsZnGHUT.png"],
   ["discovery_plus", "Discovery+", "subscription", "/tHseJEgZaUdVlLtBpOGmKPfzbQ8.png"],
+  ["youtube_premium", "YouTube Premium", "subscription", "/eWHpKZihdiY617s5LipWJWvN28U.png"],
+  ["xumo_play", "Xumo Play", "ads", "/n6E9OeoQicCDd43PnLsMpVIVYFK.png"],
+  ["fandango_free", "Fandango at Home Free", "ads", "/wpOt6x0dRxTrIzuBosto4LGd7E9.png"],
 ].map(([code, name, access, logo_path]) => ({ code, name, access, logo_path }));
 const BY_CODE = new Map(CATALOG.map((s) => [s.code, s]));
 
