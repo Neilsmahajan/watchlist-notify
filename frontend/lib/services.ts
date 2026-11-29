@@ -21,6 +21,9 @@ const SERVICES: Record<string, { name: string; logo: string }> = {
   amc_plus: { name: "AMC+", logo: "/wsCUflcmL4dCkzBUaGP8cj1cTkh.png" },
   espn_plus: { name: "ESPN+", logo: "/vred6xlUjlo9TL2NlmutsZnGHUT.png" },
   discovery_plus: { name: "Discovery+", logo: "/tHseJEgZaUdVlLtBpOGmKPfzbQ8.png" },
+  youtube_premium: { name: "YouTube Premium", logo: "/eWHpKZihdiY617s5LipWJWvN28U.png" },
+  xumo_play: { name: "Xumo Play", logo: "/n6E9OeoQicCDd43PnLsMpVIVYFK.png" },
+  fandango_free: { name: "Fandango at Home Free", logo: "/wpOt6x0dRxTrIzuBosto4LGd7E9.png" },
 };
 
 // Names that are shown differently from what an older API might send.

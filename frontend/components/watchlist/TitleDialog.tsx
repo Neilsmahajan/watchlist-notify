@@ -407,7 +407,11 @@ function ProviderList({
     <ul className="mt-2.5 flex flex-wrap gap-2">
       {providers.map((provider) => {
         const name = serviceName(provider.code, names, provider.name);
-        const labels = (provider.access ?? []).map(accessLabel);
+        // A plan that plays even the free catalog ad-free (YouTube Premium)
+        // should not read "Free with ads" in your own list.
+        const labels = (provider.access ?? []).map((a) =>
+          highlight && provider.ad_free && a === "ads" ? "No ads" : accessLabel(a),
+        );
         // On a paid plan you said has ads, say so; free services already do.
         if (highlight && provider.ad_free === false && provider.access?.includes("subscription")) {
           labels.push("With ads");
