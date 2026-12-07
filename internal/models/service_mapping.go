@@ -139,3 +139,21 @@ func MappedByID(providerID int) bool {
 	code, known := providerIDs[providerID]
 	return known && code != notAService
 }
+
+// confirmProviders are the providers whose streaming offers TMDb over-reports.
+//
+// TMDb lists Disney Plus (US) for titles that are not in the Disney+ catalog:
+// films that are only on Hulu, and films a Disney-owned cable network (FX) is
+// airing. JustWatch, where TMDb's data comes from, does not list Disney+ for
+// them, and neither does Disney+. Measured on one 241-title watchlist in
+// December 2026: TMDb said Disney+ for 19 titles, 12 of them wrongly, and the
+// two sources agreed on every other service.
+var confirmProviders = map[int]bool{
+	337: true, // Disney Plus
+}
+
+// NeedsConfirmation reports whether a streaming offer from this provider
+// should be checked against a second source before it is believed.
+func NeedsConfirmation(providerID int) bool {
+	return confirmProviders[providerID]
+}

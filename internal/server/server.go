@@ -91,7 +91,7 @@ func NewServer() *http.Server {
 		fetcher = tmdbClient
 	}
 	defaultRegion := database.DefaultRegion()
-	refresher := availability.NewRefresher(fetcher, db, nil)
+	refresher := availability.NewRefresher(fetcher, db, nil, availability.WithJustWatch())
 	var finder imdbsync.Finder
 	if tmdbClient != nil {
 		finder = tmdbClient
