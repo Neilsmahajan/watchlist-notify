@@ -14,7 +14,7 @@ A watchlist of films and series that is checked every day against the streaming 
 ## What it does
 
 - Keeps a watchlist of films and series, each with a status (planned, watching, finished) and tags.
-- Checks every title once a day against the streaming services you have. Availability comes from TMDb, which gets it from JustWatch.
+- Checks every title once a day against the streaming services you have. Availability comes from TMDb, which gets it from JustWatch. TMDb lists Disney+ for titles Disney+ does not have, so Disney+ offers are confirmed against JustWatch itself before they are stored.
 - Sends an email digest of titles that newly arrived on your services.
 - Imports from IMDb: a CSV export, or a public IMDb list you link, which is synced once a day.
 - Reads your public IMDb ratings, if you link them, once a day into a Rewatch shelf: the titles you rated, your score and where they stream now. They are kept apart from the watchlist and never emailed about. (API and worker only so far; the page is not built yet.)

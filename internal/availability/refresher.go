@@ -48,6 +48,7 @@ type Store interface {
 // Refresher fetches titles from TMDb and reconciles them with the store.
 type Refresher struct {
 	fetcher     Fetcher
+	verifier    Verifier // nil: store what TMDb says, unconfirmed
 	store       Store
 	logger      *slog.Logger
 	now         func() time.Time
@@ -168,10 +169,13 @@ func (r *Refresher) Refresh(ctx context.Context, ref models.TitleRef, stored *mo
 		var prevVersion *time.Time
 		if snap, ok := stored.Snapshot(region); ok {
 			prev = &snap
-			prevVersion = &snap.FetchedAt
-			if !fresh.FetchedAt.After(snap.FetchedAt) {
+		}
+		fresh = r.confirm(ctx, ref, details.Title, region, fresh, prev)
+		if prev != nil {
+			prevVersion = &prev.FetchedAt
+			if !fresh.FetchedAt.After(prev.FetchedAt) {
 				// Versions must move forward for the compare-and-set to mean anything.
-				fresh.FetchedAt = snap.FetchedAt.Add(time.Millisecond)
+				fresh.FetchedAt = prev.FetchedAt.Add(time.Millisecond)
 			}
 		}
 
@@ -245,7 +249,8 @@ func (r *Refresher) Peek(ctx context.Context, ref models.TitleRef, region string
 		}
 		return models.RegionSnapshot{}, fmt.Errorf("fetch %s: %w", ref.Key(), err)
 	}
-	return BuildSnapshot(details.Providers[region], r.now()), nil
+	fresh := BuildSnapshot(details.Providers[region], r.now())
+	return r.confirm(ctx, ref, details.Title, region, fresh, nil), nil
 }
 
 // CanFetch reports whether the refresher has a TMDb client to fetch with.

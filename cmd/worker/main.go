@@ -94,7 +94,7 @@ func newRefreshTask(db database.Service, logger *slog.Logger) (worker.Task, erro
 	logger.Info("refresh configured", "min_age", minAge.String())
 	return &worker.RefreshTask{
 		Store:         db,
-		Refresher:     availability.NewRefresher(client, db, logger, availability.WithMinAge(minAge)),
+		Refresher:     availability.NewRefresher(client, db, logger, availability.WithMinAge(minAge), availability.WithJustWatch()),
 		Rated:         db,
 		DefaultRegion: database.DefaultRegion(),
 		Logger:        logger,
@@ -144,7 +144,7 @@ func newIMDbTask(db database.Service, logger *slog.Logger) (worker.Task, error) 
 		Store:         db,
 		Fetcher:       imdb.New(),
 		Syncer:        imdbsync.New(db, client),
-		Baselines:     availability.NewRefresher(client, db, logger),
+		Baselines:     availability.NewRefresher(client, db, logger, availability.WithJustWatch()),
 		DefaultRegion: database.DefaultRegion(),
 		DryRun:        dryRun,
 		Logger:        logger,
@@ -174,7 +174,7 @@ func newRatingsTask(db database.Service, logger *slog.Logger) (worker.Task, erro
 	return &worker.RatingsTask{
 		Store:         db,
 		Syncer:        ratingsync.New(db, imdb.New(), imdbsync.New(db, client)),
-		Baselines:     availability.NewRefresher(client, db, logger),
+		Baselines:     availability.NewRefresher(client, db, logger, availability.WithJustWatch()),
 		DefaultRegion: database.DefaultRegion(),
 		DryRun:        dryRun,
 		Logger:        logger,

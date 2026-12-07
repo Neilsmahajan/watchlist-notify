@@ -74,7 +74,7 @@ func run() int {
 		// title key. Anything quieter is left out so the output stays the
 		// report.
 		logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		fetch = availability.NewRefresher(client, db, logger)
+		fetch = availability.NewRefresher(client, db, logger, availability.WithJustWatch())
 	}
 	return seedAndReport(db, fetch, titles, *dryRun)
 }
