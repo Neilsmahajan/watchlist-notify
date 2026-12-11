@@ -37,6 +37,23 @@ export default function RewatchFilterBar({ filters, facets, names, mine, onChang
   return (
     <div className="space-y-3">
       <div className="scroll-row -mx-4 gap-2 px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+        {/* First on a phone, where the row scrolls sideways; last on a wide screen. */}
+        <label className="relative inline-flex shrink-0 snap-start items-center sm:order-last sm:ml-auto">
+          <span className="sr-only">Sort by</span>
+          <select
+            value={filters.sort}
+            onChange={(event) => onChange({ ...filters, sort: event.target.value as RatedSortKey })}
+            className="h-[38px] appearance-none rounded-full border border-line bg-surface pl-3.5 pr-9 text-[13px] text-fg hover:border-line-strong focus:border-accent focus:outline-none"
+          >
+            {RATED_SORTS.map((sort) => (
+              <option key={sort.value} value={sort.value}>
+                {sort.label}
+              </option>
+            ))}
+          </select>
+          <IconChevronDown className="pointer-events-none absolute right-3 size-4 text-faint" />
+        </label>
+
         <button
           type="button"
           aria-pressed={filters.available}
@@ -64,21 +81,6 @@ export default function RewatchFilterBar({ filters, facets, names, mine, onChang
           count={facets?.ad_free}
         />
 
-        <label className="relative inline-flex shrink-0 snap-start items-center sm:ml-auto">
-          <span className="sr-only">Sort by</span>
-          <select
-            value={filters.sort}
-            onChange={(event) => onChange({ ...filters, sort: event.target.value as RatedSortKey })}
-            className="h-[38px] appearance-none rounded-full border border-line bg-surface pl-3.5 pr-9 text-[13px] text-fg hover:border-line-strong focus:border-accent focus:outline-none"
-          >
-            {RATED_SORTS.map((sort) => (
-              <option key={sort.value} value={sort.value}>
-                {sort.label}
-              </option>
-            ))}
-          </select>
-          <IconChevronDown className="pointer-events-none absolute right-3 size-4 text-faint" />
-        </label>
       </div>
 
       {chips.length > 0 && (

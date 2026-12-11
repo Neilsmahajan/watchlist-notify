@@ -86,29 +86,51 @@ export default function FilterBar({ filters, facets, names, mine, onChange }: Fi
   return (
     <div className="space-y-3">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <label className="relative block lg:w-72 lg:shrink-0">
-          <span className="sr-only">Search this list</span>
-          <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint" />
-          <input
-            type="search"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            maxLength={64}
-            placeholder="Search this list"
-            autoComplete="off"
-            className="h-10 w-full rounded-full border border-line bg-surface pl-10 pr-9 text-sm placeholder:text-faint focus:border-accent focus:outline-none"
-          />
-          {text && (
-            <button
-              type="button"
-              onClick={() => setText("")}
-              aria-label="Clear search"
-              className="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-faint hover:text-fg"
+        {/* Search and sort share the first row on a phone, so sorting never
+            means scrolling the filter row; on a wide screen they dissolve into
+            the one row, sort last. */}
+        <div className="flex items-center gap-2 lg:contents">
+          <label className="relative block min-w-0 flex-1 lg:w-72 lg:flex-none">
+            <span className="sr-only">Search this list</span>
+            <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint" />
+            <input
+              type="search"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              maxLength={64}
+              placeholder="Search this list"
+              autoComplete="off"
+              className="h-10 w-full rounded-full border border-line bg-surface pl-10 pr-9 text-sm placeholder:text-faint focus:border-accent focus:outline-none"
+            />
+            {text && (
+              <button
+                type="button"
+                onClick={() => setText("")}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-faint hover:text-fg"
+              >
+                <IconClose className="size-3.5" />
+              </button>
+            )}
+          </label>
+          <label className="relative inline-flex shrink-0 items-center lg:order-last">
+            <span className="sr-only">Sort by</span>
+            <select
+              value={filters.sort}
+              onChange={(event) =>
+                onChange({ ...filters, sort: event.target.value as SortKey })
+              }
+              className="h-10 appearance-none rounded-full border border-line bg-surface pl-3.5 pr-9 text-[13px] text-fg hover:border-line-strong focus:border-accent focus:outline-none"
             >
-              <IconClose className="size-3.5" />
-            </button>
-          )}
-        </label>
+              {SORTS.map((sort) => (
+                <option key={sort.value} value={sort.value}>
+                  {sort.label}
+                </option>
+              ))}
+            </select>
+            <IconChevronDown className="pointer-events-none absolute right-3 size-4 text-faint" />
+          </label>
+        </div>
 
         <div className="scroll-row -mx-4 gap-2 px-4 sm:mx-0 sm:flex-wrap sm:px-0 lg:flex-1">
           <button
@@ -173,23 +195,6 @@ export default function FilterBar({ filters, facets, names, mine, onChange }: Fi
             ))}
           </div>
 
-          <label className="relative inline-flex shrink-0 snap-start items-center lg:ml-auto">
-            <span className="sr-only">Sort by</span>
-            <select
-              value={filters.sort}
-              onChange={(event) =>
-                onChange({ ...filters, sort: event.target.value as SortKey })
-              }
-              className="h-[38px] appearance-none rounded-full border border-line bg-surface pl-3.5 pr-9 text-[13px] text-fg hover:border-line-strong focus:border-accent focus:outline-none"
-            >
-              {SORTS.map((sort) => (
-                <option key={sort.value} value={sort.value}>
-                  {sort.label}
-                </option>
-              ))}
-            </select>
-            <IconChevronDown className="pointer-events-none absolute right-3 size-4 text-faint" />
-          </label>
         </div>
       </div>
 
