@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Dashboard from "@/components/home/Dashboard";
 import Landing, { type WallPoster } from "@/components/home/Landing";
 import { getDemoWatchlist } from "@/lib/api/backend";
@@ -33,15 +34,26 @@ export default async function Home({
     return <Landing wall={await wallPosters()} />;
   }
 
-  // A session without a usable API token falls through to the landing page
-  // rather than a redirect loop; signing in again repairs it.
-  const access = await auth0.getAccessToken().catch(() => null);
+  const { no_ads: noAdsParam, reauth } = await searchParams;
+
+  // The session cookie outlives the API token inside it (there is no refresh
+  // token), so a day-old session has a user but no usable token. Send it
+  // through login once, which is silent while Auth0 still knows the browser.
+  // ?reauth=1 marks that attempt: if the token is still missing afterwards,
+  // show the landing page instead of redirecting forever.
+  const access = await auth0.getAccessToken().catch((error: unknown) => {
+    console.error("Access token lookup failed", error);
+    return null;
+  });
   if (!access?.token) {
+    if (reauth === undefined) {
+      redirect(`/auth/login?returnTo=${encodeURIComponent("/?reauth=1")}`);
+    }
     return <Landing wall={await wallPosters()} />;
   }
+  if (reauth !== undefined) redirect("/");
 
   // The "Ready to watch" shelf's No ads toggle lives in the address (?no_ads=1).
-  const { no_ads: noAdsParam } = await searchParams;
   const noAds = (Array.isArray(noAdsParam) ? noAdsParam[0] : noAdsParam) === "1";
 
   return <Dashboard user={user} token={access.token} noAds={noAds} />;
