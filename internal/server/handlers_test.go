@@ -83,6 +83,8 @@ type harness struct {
 	tmdb   *fakeTMDb
 	user   *models.User
 	router *gin.Engine
+	// offers answers link lookups for routers built after it is set.
+	offers offerSource
 	// lookupBudget shortens the upstream lookup deadline for routers built
 	// after it is set.
 	lookupBudget time.Duration
@@ -118,6 +120,7 @@ func (h *harness) newRouter(fetcher availability.Fetcher) *gin.Engine {
 		lister:        watchlist.NewLister(h.store, refresher, "US"),
 		defaultRegion: "US",
 		lookupBudget:  h.lookupBudget,
+		offers:        h.offers,
 	}
 	r := gin.New()
 	r.GET("/health", s.healthHandler)
@@ -125,6 +128,7 @@ func (h *harness) newRouter(fetcher availability.Fetcher) *gin.Engine {
 	api.GET("/watchlist", s.listWatchlistItemsHandler)
 	api.POST("/watchlist", s.createWatchlistItemHandler)
 	api.GET("/availability/:id", s.availabilityHandler)
+	api.GET("/availability/:id/links", s.availabilityLinksHandler)
 	api.POST("/availability/batch", s.batchAvailabilityHandler)
 	api.PATCH("/me/services", s.updateUserServicesHandler)
 	return r

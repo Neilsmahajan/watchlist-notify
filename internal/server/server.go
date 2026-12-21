@@ -14,6 +14,7 @@ import (
 	"github.com/neilsmahajan/watchlist-notify/internal/imdbsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/notifications"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/imdb"
+	"github.com/neilsmahajan/watchlist-notify/internal/providers/justwatch"
 	"github.com/neilsmahajan/watchlist-notify/internal/providers/tmdb"
 	"github.com/neilsmahajan/watchlist-notify/internal/ratingsync"
 	"github.com/neilsmahajan/watchlist-notify/internal/tonight"
@@ -27,6 +28,9 @@ type Server struct {
 	tmdb  *tmdb.Client  // nil without TMDB_API_KEY: search and import are off
 	// refresher fetches and stores availability for titles that have none yet.
 	refresher *availability.Refresher
+	// offers finds a title's page on each provider's own site. Nil leaves
+	// availability links out.
+	offers offerSource
 	// lister builds the watchlist view served by GET /api/watchlist.
 	lister              *watchlist.Lister
 	defaultRegion       string
@@ -106,6 +110,7 @@ func NewServer() *http.Server {
 		cache:               cache.New(),
 		tmdb:                tmdbClient,
 		refresher:           refresher,
+		offers:              justwatch.New(),
 		lister:              lister,
 		defaultRegion:       defaultRegion,
 		notificationsSender: notificationsSender,

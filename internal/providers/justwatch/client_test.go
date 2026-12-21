@@ -59,6 +59,31 @@ func TestStreamingProvidersMatchesOnTMDbID(t *testing.T) {
 	}
 }
 
+func TestOffersCarryTheProvidersPage(t *testing.T) {
+	c := serve(t, http.StatusOK, `{"data":{"popularTitles":{"edges":[
+ {"node":{"content":{"externalIds":{"tmdbId":"24"}},"offers":[
+   {"monetizationType":"ADS","standardWebURL":"https://tubitv.com/movies/1","package":{"packageId":73}},
+   {"monetizationType":"RENT","standardWebURL":"https://tv.apple.com/us/movie/x?at=1","package":{"packageId":2}},
+   {"monetizationType":"ADS","standardWebURL":"https://www.justwatch.com","package":{"packageId":2618}},
+   {"monetizationType":"ADS","standardWebURL":"javascript:alert(1)//x","package":{"packageId":9}},
+   {"monetizationType":"FREE","standardWebURL":null,"package":{"packageId":538}}]}}
+]}}}`, nil)
+	offers, found, err := c.Offers(context.Background(), "movie", 24, "Kill Bill: Vol. 1", "US")
+	if err != nil || !found {
+		t.Fatalf("found = %v, err = %v", found, err)
+	}
+	want := []Offer{
+		{ProviderID: 73, Streaming: true, URL: "https://tubitv.com/movies/1"},
+		{ProviderID: 2, URL: "https://tv.apple.com/us/movie/x?at=1"},
+		{ProviderID: 2618, Streaming: true}, // a placeholder, not a page
+		{ProviderID: 9, Streaming: true},    // not a web page
+		{ProviderID: 538, Streaming: true},
+	}
+	if !reflect.DeepEqual(offers, want) {
+		t.Errorf("offers = %+v, want %+v", offers, want)
+	}
+}
+
 func TestStreamingProvidersSearchesShowsAsShows(t *testing.T) {
 	c := serve(t, http.StatusOK, killBillPage, func(vars map[string]any) {
 		if !reflect.DeepEqual(vars["types"], []any{"SHOW"}) {

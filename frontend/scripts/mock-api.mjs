@@ -805,6 +805,22 @@ async function route(req, url) {
     return { status: 200, body: searchResults(query, searchParams.get("type") === "tv" ? "tv" : "movie") };
   }
 
+  // Links for some providers only, so the fallback can be seen too.
+  const linksMatch = pathname.match(/^\/api\/availability\/(\d+)\/links$/);
+  if (linksMatch && method === "GET") {
+    const kind = searchParams.get("type") === "tv" ? "show" : "movie";
+    const fixture = fixtures.find((f) => f.type === kind && f.tmdb_id === Number(linksMatch[1]));
+    const { providers, elsewhere } = fixture
+      ? buildAvailability(fixture, activeCodes(me), adPlanCodes(me))
+      : { providers: [], elsewhere: [] };
+    const links = [...providers, ...elsewhere.slice(1)].map(({ code, name }) => ({
+      code,
+      name,
+      url: `https://example.com/${encodeURIComponent(code ?? name)}/${linksMatch[1]}`,
+    }));
+    return { status: 200, body: { region: "US", links } };
+  }
+
   const availabilityMatch = pathname.match(/^\/api\/availability\/(\d+)$/);
   if (availabilityMatch && method === "GET") {
     const kind = searchParams.get("type") === "tv" ? "show" : "movie";

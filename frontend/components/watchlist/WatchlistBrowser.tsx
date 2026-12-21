@@ -419,6 +419,7 @@ export default function WatchlistBrowser({
         onClose={() => setSelectedId(null)}
         actions={actions}
         readOnlyNote={readOnlyNote}
+        directLinks={endpoint === "/api/watchlist"}
       />
     </div>
   );
