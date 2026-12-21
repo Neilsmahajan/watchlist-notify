@@ -165,6 +165,87 @@
                 }
             }
         },
+        "/api/availability/{id}/links": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The title's page on the site of each provider in its stored availability. Read live from JustWatch; providers without a known page are left out.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Availability"
+                ],
+                "summary": "Get links to a title on its providers",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "TMDb content ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "movie",
+                            "tv"
+                        ],
+                        "type": "string",
+                        "description": "Content type",
+                        "name": "type",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ISO 3166-1 region code (defaults to user's region or US)",
+                        "name": "region",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Links by provider",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.AvailabilityLinksResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid ID or type",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to load availability",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Upstream JustWatch error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    },
+                    "504": {
+                        "description": "Link lookup timed out",
+                        "schema": {
+                            "$ref": "#/definitions/internal_server.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/demo/services": {
             "get": {
                 "description": "The supported streaming services, each marked with whether the demo account has it: the same shape as GET /api/me/services. Public and read-only.",
@@ -2094,6 +2175,20 @@
                 }
             }
         },
+        "github_com_neilsmahajan_watchlist-notify_internal_watchlist.ProviderLink": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_neilsmahajan_watchlist-notify_internal_watchlist.RatedFacets": {
             "type": "object",
             "properties": {
@@ -2190,6 +2285,20 @@
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "internal_server.AvailabilityLinksResponse": {
+            "type": "object",
+            "properties": {
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_neilsmahajan_watchlist-notify_internal_watchlist.ProviderLink"
+                    }
+                },
+                "region": {
+                    "type": "string"
                 }
             }
         },

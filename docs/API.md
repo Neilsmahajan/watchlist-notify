@@ -1152,6 +1152,32 @@ them has the title, or when TMDb does not know the title.
 - `"free"` - Free with ads or registration
 - `"ads"` - Free with ads
 
+#### Get Links to a Title on Its Providers
+
+```http
+GET /api/availability/{id}/links?type=movie&region=US
+```
+
+The title's page on each provider's own site, for the providers in its stored
+availability. Takes the same parameters as the endpoint above. Links are read
+live from JustWatch and not stored; a provider without a page is left out, and
+so is everything when the title is not stored or JustWatch does not know it.
+
+**Response:**
+
+```json
+{
+  "region": "US",
+  "links": [
+    { "code": "netflix", "name": "Netflix", "url": "https://www.netflix.com/title/70131314" },
+    { "name": "Apple TV Store", "url": "https://tv.apple.com/us/movie/..." }
+  ]
+}
+```
+
+`code` and `name` match the entries of `availability` in `GET /api/watchlist`.
+Answers `502` when JustWatch fails and `504` when it takes too long.
+
 #### Batch Availability Check
 
 ```http

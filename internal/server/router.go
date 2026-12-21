@@ -114,6 +114,7 @@ func (s *Server) routes(cfg routeConfig) (http.Handler, error) {
 	protected.GET("/search", s.searchHandler)
 
 	protected.GET("/availability/:id", s.availabilityHandler)
+	protected.GET("/availability/:id/links", s.availabilityLinksHandler)
 	protected.POST("/availability/batch", s.batchAvailabilityHandler)
 
 	// Registered with or without an Anthropic key: without one it answers 503.

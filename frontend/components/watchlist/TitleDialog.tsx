@@ -7,6 +7,7 @@ import { Button, Notice, cx } from "@/components/ui";
 import { IconClose, IconExternal, IconRefresh, IconStar, IconTrash } from "@/components/icons";
 import { formatDate, formatRating, formatRuntime } from "@/lib/format";
 import { accessLabel, serviceName, type ServiceNames } from "@/lib/services";
+import { fetchWatchLinks, providerKey, type WatchLinks } from "@/lib/watchlist/links";
 import {
   STATUS_LABELS,
   TYPE_LABELS,
@@ -34,6 +35,8 @@ type TitleDialogProps = {
   readOnlyNote?: React.ReactNode;
   // Shown under the title's name and facts, e.g. the user's own score.
   highlight?: React.ReactNode;
+  // Off in the demo: finding a title's page on each service needs an account.
+  directLinks?: boolean;
 };
 
 // The detail view: a centred dialog on a wide screen, a sheet rising from
@@ -46,6 +49,7 @@ export default function TitleDialog({
   actions,
   readOnlyNote,
   highlight,
+  directLinks = true,
 }: TitleDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -89,6 +93,7 @@ export default function TitleDialog({
           actions={actions}
           readOnlyNote={readOnlyNote}
           highlight={highlight}
+          directLinks={directLinks}
           onClose={() => ref.current?.close()}
         />
       )}
@@ -102,6 +107,7 @@ function DialogBody({
   actions,
   readOnlyNote,
   highlight,
+  directLinks,
   onClose,
 }: {
   item: WatchlistItem;
@@ -109,11 +115,30 @@ function DialogBody({
   actions?: DialogActions;
   readOnlyNote?: React.ReactNode;
   highlight?: React.ReactNode;
+  directLinks: boolean;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState<"status" | "remove" | "recheck" | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [links, setLinks] = useState<WatchLinks>({});
+
+  const { tmdb_id: tmdbId, type } = item;
+  const region = item.availability?.region;
+  useEffect(() => {
+    if (!directLinks || !tmdbId || !region) return;
+    let stale = false;
+    // Without an answer every service still opens the "where to watch" page.
+    fetchWatchLinks(tmdbId, type, region).then(
+      (found) => {
+        if (!stale) setLinks(found);
+      },
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [directLinks, tmdbId, type, region]);
 
   const run = async (kind: "status" | "remove" | "recheck", work: () => Promise<void>) => {
     setBusy(kind);
@@ -222,7 +247,7 @@ function DialogBody({
               Availability has not been checked for this title yet.
             </p>
           ) : mine.length > 0 ? (
-            <ProviderList providers={mine} names={names} highlight />
+            <ProviderList providers={mine} names={names} links={links} fallback={availability.link} highlight />
           ) : (
             <p className="mt-2 text-sm text-muted">
               Not streaming on your services right now.
@@ -235,7 +260,7 @@ function DialogBody({
             <h3 id="also-heading" className="slate text-faint">
               Also streaming on
             </h3>
-            <ProviderList providers={alsoStreaming} names={names} />
+            <ProviderList providers={alsoStreaming} names={names} links={links} fallback={availability?.link} />
           </section>
         )}
 
@@ -244,7 +269,7 @@ function DialogBody({
             <h3 id="stores-heading" className="slate text-faint">
               Rent or buy
             </h3>
-            <ProviderList providers={stores} names={names} />
+            <ProviderList providers={stores} names={names} links={links} fallback={availability?.link} />
           </section>
         )}
 
@@ -394,13 +419,19 @@ function DialogBody({
   );
 }
 
+// Each service opens the title on its own site or, when that page is not
+// known, the page listing where to watch it.
 function ProviderList({
   providers,
   names,
+  links,
+  fallback,
   highlight = false,
 }: {
   providers: Provider[];
   names: ServiceNames;
+  links: WatchLinks;
+  fallback?: string;
   highlight?: boolean;
 }) {
   return (
@@ -417,14 +448,14 @@ function ProviderList({
           labels.push("With ads");
         }
         const access = labels.join(" · ");
-        return (
-          <li
-            key={provider.code ?? provider.name}
-            className={cx(
-              "flex items-center gap-2.5 rounded-xl border py-1.5 pl-1.5 pr-3.5",
-              highlight ? "border-accent/50 bg-accent-soft" : "border-line",
-            )}
-          >
+        const direct = links[providerKey(provider)];
+        const href = direct ?? fallback;
+        const chip = cx(
+          "flex items-center gap-2.5 rounded-xl border py-1.5 pl-1.5 pr-3.5",
+          highlight ? "border-accent/50 bg-accent-soft" : "border-line",
+        );
+        const content = (
+          <>
             <ServiceLogo
               code={provider.code}
               name={name}
@@ -436,6 +467,27 @@ function ProviderList({
               <span className="block text-sm font-medium">{name}</span>
               {access && <span className="block text-[11px] text-muted">{access}</span>}
             </span>
+          </>
+        );
+        return (
+          <li key={providerKey(provider)}>
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={direct ? `Open on ${name}` : "See where to watch"}
+                className={cx(
+                  chip,
+                  "transition-colors",
+                  highlight ? "hover:border-accent" : "hover:border-faint hover:bg-surface-2",
+                )}
+              >
+                {content}
+              </a>
+            ) : (
+              <div className={chip}>{content}</div>
+            )}
           </li>
         );
       })}
