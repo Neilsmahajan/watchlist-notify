@@ -32,6 +32,7 @@ import type {
   WatchlistPage,
   WatchlistStatus,
 } from "@/lib/watchlist/types";
+import { totalOf } from "@/lib/watchlist/types";
 
 type WatchlistBrowserProps = {
   // Where pages of the list come from: the user's own list or the demo's.
@@ -307,8 +308,16 @@ export default function WatchlistBrowser({
   const total = current?.meta.total ?? data?.meta.total ?? 0;
   const facets = (current ?? data)?.meta.facets;
 
-  // An empty list with no filters is a new account (or an unseeded demo).
-  const nothingAtAll = Boolean(current) && !filtered && total === 0 && items.length === 0;
+  // The view a bare address gives: only "on my services" narrows the list.
+  const onlyAvailable =
+    filters.available && !hasActiveFilters({ ...filters, available: false });
+
+  // An empty list is a new account (or an unseeded demo). The default view
+  // hides titles that are not streaming, so it counts the whole list.
+  const nothingAtAll =
+    Boolean(current) &&
+    items.length === 0 &&
+    (filtered ? onlyAvailable && totalOf(current?.meta) === 0 : total === 0);
 
   if (!data && error) {
     return (
@@ -372,17 +381,39 @@ export default function WatchlistBrowser({
       )}
 
       {items.length === 0 && !loading && !error ? (
-        <EmptyState
-          title="Nothing matches"
-          action={
-            <Button variant="secondary" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
-              Clear filters
-            </Button>
-          }
-        >
-          No title on this list fits those filters. Loosen one, or clear them
-          all.
-        </EmptyState>
+        onlyAvailable ? (
+          <EmptyState
+            title="Nothing on your services yet"
+            action={
+              <>
+                <Button onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
+                  Show the whole list
+                </Button>
+                {!readOnly && mine.size === 0 && (
+                  <Button href="/settings#services" variant="secondary">
+                    Choose services
+                  </Button>
+                )}
+              </>
+            }
+          >
+            {!readOnly && mine.size === 0
+              ? "This view shows the titles streaming on your services, and none are chosen yet. Pick the ones you pay for, or see the whole list."
+              : "None of these titles is streaming on your services right now. The whole list is one click away."}
+          </EmptyState>
+        ) : (
+          <EmptyState
+            title="Nothing matches"
+            action={
+              <Button variant="secondary" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
+                Clear filters
+              </Button>
+            }
+          >
+            No title on this list fits those filters. Loosen one, or clear them
+            all.
+          </EmptyState>
+        )
       ) : (
         <ul
           className={cx("poster-grid transition-opacity duration-200", loading && "opacity-45")}

@@ -25,7 +25,10 @@ export const SORTS: { value: SortKey; label: string }[] = [
   { value: "runtime", label: "Shortest" },
 ];
 
-export const DEFAULT_SORT: SortKey = "-added_at";
+// A bare /watchlist answers "what can I watch tonight": the titles on the
+// visitor's own services, best rated first. Showing everything is a choice,
+// so it is the one written to the address (available=false).
+export const DEFAULT_SORT: SortKey = "-rating";
 
 export type Filters = {
   status: WatchlistStatus | "";
@@ -37,6 +40,7 @@ export type Filters = {
   sort: SortKey;
 };
 
+// Every filter off: what "Clear filters" goes to, the whole list.
 export const NO_FILTERS: Filters = {
   status: "",
   type: "",
@@ -79,7 +83,7 @@ export function parseFilters(source: ParamSource): Filters {
     status: STATUSES.includes(status) ? (status as WatchlistStatus) : "",
     type: TYPES.includes(type) ? (type as WatchlistType) : "",
     services,
-    available: read(source, "available") === "true",
+    available: read(source, "available") !== "false",
     noAds: ["1", "true"].includes(read(source, "no_ads")),
     search: read(source, "q").trim().slice(0, MAX_SEARCH),
     sort: SORTS.some((s) => s.value === sort) ? (sort as SortKey) : DEFAULT_SORT,
@@ -92,7 +96,7 @@ export function filtersToSearch(filters: Filters): string {
   if (filters.search) params.set("q", filters.search);
   if (filters.status) params.set("status", filters.status);
   if (filters.type) params.set("type", filters.type);
-  if (filters.available) params.set("available", "true");
+  if (!filters.available) params.set("available", "false");
   if (filters.noAds) params.set("no_ads", "1");
   if (filters.services.length) params.set("service", filters.services.join(","));
   if (filters.sort !== DEFAULT_SORT) params.set("sort", filters.sort);

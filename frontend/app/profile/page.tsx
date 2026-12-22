@@ -35,10 +35,10 @@ export default async function ProfilePage() {
   const mine = services.ok ? (services.data.services ?? []).filter((s) => s.active) : [];
 
   const stats = [
-    { label: "Titles", value: total, href: "/watchlist" },
+    { label: "Titles", value: total, href: "/watchlist?available=false" },
     { label: "On your services", value: facets.available ?? 0, href: "/watchlist?available=true" },
-    { label: "Watching", value: facets.status?.watching ?? 0, href: "/watchlist?status=watching" },
-    { label: "Finished", value: facets.status?.finished ?? 0, href: "/watchlist?status=finished" },
+    { label: "Watching", value: facets.status?.watching ?? 0, href: "/watchlist?status=watching&available=false" },
+    { label: "Finished", value: facets.status?.finished ?? 0, href: "/watchlist?status=finished&available=false" },
   ];
 
   return (

@@ -253,7 +253,7 @@ export default async function Dashboard({
       {watchingItems.length > 0 && (
         <Section
           title="Keep watching"
-          href="/watchlist?status=watching"
+          href="/watchlist?status=watching&available=false"
           linkLabel={`All ${watchingCount.toLocaleString("en-US")}`}
         >
           <TitleShelf items={watchingItems} names={names} label="Keep watching" />
@@ -295,7 +295,7 @@ export default async function Dashboard({
                 return (
                   <li key={service.code}>
                     <Link
-                      href={`/watchlist?service=${service.code}`}
+                      href={`/watchlist?service=${service.code}&available=false`}
                       className="group flex items-center gap-4 py-3 transition-colors hover:bg-surface-2/60"
                     >
                       <ServiceLogo code={service.code} name={display} labelled className="size-9" />
@@ -328,7 +328,7 @@ export default async function Dashboard({
             {STATUSES.map((status) => (
               <li key={status}>
                 <Link
-                  href={`/watchlist?status=${status}`}
+                  href={`/watchlist?status=${status}&available=false`}
                   className="block rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-line-strong"
                 >
                   <span className="slate block text-muted">{STATUS_LABELS[status]}</span>
