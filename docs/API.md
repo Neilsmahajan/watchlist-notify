@@ -1358,8 +1358,8 @@ so it never reaches this endpoint, and there is no public demo version of it.
 
 **What is sent to Anthropic:** for each candidate its title, year, type,
 runtime, genres, rating, the user's services it is on (and which of those play
-it without ads or allow downloads) and the first 200 characters of its overview; and the mood text. Nothing that identifies the
-user is sent: no name, email address or account ID.
+it without ads or allow downloads) and the first 200 characters of its
+overview; and the mood text. Nothing that identifies the user is sent: no name, email address or account ID.
 
 **Untrusted text:** the mood and the overviews are data, not instructions.
 They go in the user message, JSON-encoded, and never in the system prompt.

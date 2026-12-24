@@ -129,7 +129,8 @@ export default function PrivacyPage() {
                 The titles on your watchlist that are streaming on your
                 services, up to 120 of them: each one&apos;s name, year, type,
                 running time, genres, rating, the names of your services that
-                have it, and the start of its description
+                have it, which of those play it without ads or allow downloads
+                on your plan, and the start of its description
               </li>
               <li>What you type or choose as your mood</li>
             </ul>
