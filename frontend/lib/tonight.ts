@@ -20,7 +20,8 @@ export type TonightRequest = {
 
 export type TonightOutcome =
   // remaining is how many more picks the user can ask for today.
-  | { kind: "picks"; picks: TonightPick[]; remaining: number | null }
+  // download: the picks were limited to services that allow downloads.
+  | { kind: "picks"; picks: TonightPick[]; download: boolean; remaining: number | null }
   | { kind: "empty"; reason: EmptyReason; message: string; remaining: number | null }
   // A daily limit is used up: the user's own, or the one everyone shares.
   | { kind: "limit"; scope: "user" | "total"; resetsAt: string | null }
@@ -107,7 +108,9 @@ export async function pickTonight(
 
   const remaining = typeof body.remaining_today === "number" ? body.remaining_today : null;
   const picks = readPicks(body.picks);
-  if (picks.length > 0) return { kind: "picks", picks, remaining };
+  if (picks.length > 0) {
+    return { kind: "picks", picks, download: body.download === true, remaining };
+  }
 
   const reason = EMPTY_REASONS.find((known) => known === body.empty_reason) ?? "nothing_streaming";
   const message = typeof body.message === "string" && body.message ? body.message : EMPTY_FALLBACK;

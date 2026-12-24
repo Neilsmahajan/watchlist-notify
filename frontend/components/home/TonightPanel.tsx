@@ -56,7 +56,7 @@ const EMPTY_TITLES: Record<EmptyReason, string> = {
 type View =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "picks"; picks: TonightPick[] }
+  | { kind: "picks"; picks: TonightPick[]; download: boolean }
   | { kind: "empty"; reason: EmptyReason; message: string }
   | { kind: "limit"; scope: "user" | "total"; resetsAt: string | null }
   | { kind: "failed"; message: string; retry: boolean };
@@ -64,7 +64,7 @@ type View =
 function changePicks(view: View, change: (picks: TonightPick[]) => TonightPick[]): View {
   if (view.kind !== "picks") return view;
   const picks = change(view.picks);
-  return picks.length > 0 ? { kind: "picks", picks } : { kind: "idle" };
+  return picks.length > 0 ? { ...view, picks } : { kind: "idle" };
 }
 
 // When the daily limit resets, on the viewer's own clock. This is only ever
@@ -149,7 +149,7 @@ export default function TonightPanel({ names }: { names: ServiceNames }) {
       case "picks":
         setShown([...exclude, ...outcome.picks.map((pick) => pick.item.id)].slice(-MAX_EXCLUDE));
         setRemaining(outcome.remaining);
-        setView({ kind: "picks", picks: outcome.picks.slice(0, SLOTS) });
+        setView({ kind: "picks", picks: outcome.picks.slice(0, SLOTS), download: outcome.download });
         break;
       case "empty":
         setRemaining(outcome.remaining);
@@ -253,28 +253,42 @@ export default function TonightPanel({ names }: { names: ServiceNames }) {
       caption = picks.length === 1 ? "Tonight's pick" : "Tonight's picks";
       announcement = `${picks.length === 1 ? "One pick" : `${picks.length} picks`} for tonight: ${joinTitles(picks)}.`;
       body = (
-        <ul className="grid gap-3 xl:grid-cols-3">
-          {picks.map((pick) => (
-            <PickCard key={pick.item.id} pick={pick} names={names} onOpen={setSelectedId} />
-          ))}
-          {missing > 0 && (
-            <li
-              className={cx(
-                "flex items-center rounded-2xl border border-dashed border-line-strong p-5 text-sm leading-relaxed text-muted",
-                NOTE,
-                missing === 2 && "xl:col-span-2",
-              )}
-            >
-              <p className="max-w-md">
-                That is everything that fits right now. Change the mood, or{" "}
-                <Link href="/search" className="text-accent-text underline underline-offset-4">
-                  add more titles
-                </Link>{" "}
-                to your list.
-              </p>
-            </li>
+        <>
+          <ul className="grid gap-3 xl:grid-cols-3">
+            {picks.map((pick) => (
+              <PickCard
+                key={pick.item.id}
+                pick={pick}
+                names={names}
+                download={view.download}
+                onOpen={setSelectedId}
+              />
+            ))}
+            {missing > 0 && (
+              <li
+                className={cx(
+                  "flex items-center rounded-2xl border border-dashed border-line-strong p-5 text-sm leading-relaxed text-muted",
+                  NOTE,
+                  missing === 2 && "xl:col-span-2",
+                )}
+              >
+                <p className="max-w-md">
+                  That is everything that fits right now. Change the mood, or{" "}
+                  <Link href="/search" className="text-accent-text underline underline-offset-4">
+                    add more titles
+                  </Link>{" "}
+                  to your list.
+                </p>
+              </li>
+            )}
+          </ul>
+          {view.download && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              These services allow downloads on your plan, but not for every
+              title. Look for the download button in the app before you go offline.
+            </p>
           )}
-        </ul>
+        </>
       );
       break;
 
@@ -479,14 +493,19 @@ export default function TonightPanel({ names }: { names: ServiceNames }) {
 function PickCard({
   pick,
   names,
+  download,
   onOpen,
 }: {
   pick: TonightPick;
   names: ServiceNames;
+  // The viewer asked for something to download: show only where they can.
+  download: boolean;
   onOpen: (id: string) => void;
 }) {
   const { item, reason } = pick;
-  const providers = item.availability?.providers ?? [];
+  const providers = (item.availability?.providers ?? []).filter(
+    (provider) => !download || provider.can_download,
+  );
   const providerNames = providers.map((p) => serviceName(p.code, names, p.name));
   const slate = [item.year, formatRuntime(item.runtime)].filter(Boolean).join(" · ");
 
@@ -539,7 +558,7 @@ function PickCard({
             {reason}
           </span>
           {providerNames.length > 0 && (
-            <span className="sr-only">{` Streaming on ${providerNames.join(", ")}.`}</span>
+            <span className="sr-only">{` ${download ? "Downloads allowed" : "Streaming"} on ${providerNames.join(", ")}.`}</span>
           )}
         </span>
       </button>

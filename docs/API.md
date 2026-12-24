@@ -1286,7 +1286,8 @@ so it never reaches this endpoint, and there is no public demo version of it.
 **Fields:**
 
 - `mood` - what the user feels like, in their own words. At most 200
-  characters after whitespace is collapsed
+  characters after whitespace is collapsed. A mood that asks for downloads
+  ("download", "offline", "no wifi") also filters: see below
 - `max_minutes` - keep titles that run no longer than this (1 to 600). For a
   show the runtime is one episode's. Titles with no known runtime are left out
   when this is set
@@ -1320,7 +1321,8 @@ so it never reaches this endpoint, and there is no public demo version of it.
     }
   ],
   "remaining_today": 9,
-  "model": "claude-haiku-5-5"
+  "model": "claude-haiku-5-5",
+  "download": false
 }
 ```
 
@@ -1330,13 +1332,19 @@ so it never reaches this endpoint, and there is no public demo version of it.
 - `remaining_today` - how many more model calls this user can make today: the
   smaller of what is left of their own limit and of the shared one
 - `model` - the model that chose, or `""` when none was asked
+- `download` - the mood asked for titles to download, so the picks were limited
+  to those with a provider whose `can_download` is `true`
 - `message` and `empty_reason` - present only when `picks` is empty
 
 **How the picks are made:**
 
 1. Candidates are the user's items with status `planned` or `watching` that
    are streaming now on at least one of their active services, minus
-   `exclude`, filtered by `type` and `max_minutes`.
+   `exclude`, filtered by `type` and `max_minutes`. When the mood asks for
+   downloads, titles are kept only if one of the user's services allows them
+   on their plan: free services and most plans with ads do not. The table is
+   `ServiceCatalog` in `internal/models/constants.go`. It is about the service,
+   not the title: no data source says which titles can be downloaded.
 2. With no candidates the response is `200` with `"picks": []`, a `message`
    to show and an `empty_reason`: `no_services` (the user has chosen no
    services), `nothing_streaming` (nothing on the list is on them),
@@ -1349,8 +1357,8 @@ so it never reaches this endpoint, and there is no public demo version of it.
    the same chance of being considered rather than the newest always winning.
 
 **What is sent to Anthropic:** for each candidate its title, year, type,
-runtime, genres, rating, the user's services it is on and the first 200
-characters of its overview; and the mood text. Nothing that identifies the
+runtime, genres, rating, the user's services it is on (and which of those play
+it without ads or allow downloads) and the first 200 characters of its overview; and the mood text. Nothing that identifies the
 user is sent: no name, email address or account ID.
 
 **Untrusted text:** the mood and the overviews are data, not instructions.
@@ -1375,9 +1383,9 @@ place back.
 switched off. With the default model, `claude-haiku-5-5`, at $0.10 per million
 input tokens and $0.50 per million output tokens:
 
-- Worst case: 120 titles with every field at its cap is about 62,000
+- Worst case: 120 titles with every field at its cap is about 68,000
   characters of prompt. At a pessimistic 2.5 characters per token that is
-  about 24,800 input tokens ($0.0025). Output is capped at 1,024 tokens
+  about 27,200 input tokens ($0.0027). Output is capped at 1,024 tokens
   ($0.0005). Together about **$0.003 a call**.
 - Typical: 40 titles, about 4,800 input and 300 output tokens, about
   **$0.0006 a call**.

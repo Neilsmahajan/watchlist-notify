@@ -2,6 +2,7 @@ package tonight
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,6 +31,16 @@ type Request struct {
 	// Exclude holds the items already suggested, for "pick again".
 	Exclude map[primitive.ObjectID]bool
 }
+
+// downloadWords matches a mood that asks for something to watch offline.
+var downloadWords = regexp.MustCompile(`(?i)\bdownload|\boff-?line\b|\b(no|without) (wi-?fi|internet)\b`)
+
+// wantsDownload reports whether the mood asks for titles to download.
+//
+// This is a fact about a service and a plan, not a taste, so it is a filter
+// here and not left to the model: a model asked for it will still return
+// three titles and a confident reason when none qualifies.
+func (r Request) wantsDownload() bool { return downloadWords.MatchString(r.Mood) }
 
 // InvalidRequestError describes a request the caller got wrong. Its text is
 // safe to show: it never repeats what was sent.

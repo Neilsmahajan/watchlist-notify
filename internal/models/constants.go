@@ -42,31 +42,44 @@ type ServiceInfo struct {
 	// free, ad-supported catalog without ads: YouTube Premium plays YouTube's
 	// free movies ad-free (https://support.google.com/youtube/answer/16618963).
 	FreeTierAdFree bool
+	// Downloads says which subscribers can save titles in the service's apps
+	// to watch offline. Empty means nobody can, or that it is not documented.
+	Downloads string
 }
+
+// Who can download titles for offline viewing, in ServiceInfo.Downloads. It
+// is what the service allows at all: rights vary, and no service offers every
+// title. Checked against the services' help pages in December 2026.
+const (
+	// DownloadsAnyPlan: every paid plan, with ads or without.
+	DownloadsAnyPlan = "any_plan"
+	// DownloadsAdFreePlan: only the plans without ads.
+	DownloadsAdFreePlan = "ad_free_plan"
+)
 
 // ServiceCatalog is the single source of truth for supported services and
 // their display names. Names follow what the services call themselves today
 // (TMDb renamed Max back to "HBO Max" and Apple TV+ to "Apple TV").
 var ServiceCatalog = []ServiceInfo{
-	{Code: ServiceNetflix, Name: "Netflix", Access: ServiceAccessSubscription},
-	{Code: ServicePrimeVideo, Name: "Prime Video", Access: ServiceAccessSubscription},
-	{Code: ServiceHulu, Name: "Hulu", Access: ServiceAccessSubscription},
-	{Code: ServiceDisneyPlus, Name: "Disney+", Access: ServiceAccessSubscription},
-	{Code: ServiceMax, Name: "HBO Max", Access: ServiceAccessSubscription},
-	{Code: ServiceParamountPlus, Name: "Paramount+", Access: ServiceAccessSubscription},
-	{Code: ServicePeacock, Name: "Peacock", Access: ServiceAccessSubscription},
-	{Code: ServiceAppleTVPlus, Name: "Apple TV", Access: ServiceAccessSubscription},
+	{Code: ServiceNetflix, Name: "Netflix", Access: ServiceAccessSubscription, Downloads: DownloadsAnyPlan},
+	{Code: ServicePrimeVideo, Name: "Prime Video", Access: ServiceAccessSubscription, Downloads: DownloadsAnyPlan},
+	{Code: ServiceHulu, Name: "Hulu", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceDisneyPlus, Name: "Disney+", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceMax, Name: "HBO Max", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceParamountPlus, Name: "Paramount+", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServicePeacock, Name: "Peacock", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceAppleTVPlus, Name: "Apple TV", Access: ServiceAccessSubscription, Downloads: DownloadsAnyPlan},
 	{Code: ServicePlutoTV, Name: "Pluto TV", Access: ServiceAccessAds},
 	{Code: ServiceTubi, Name: "Tubi", Access: ServiceAccessAds},
 	{Code: ServiceRokuChannel, Name: "The Roku Channel", Access: ServiceAccessAds},
 	{Code: ServicePlex, Name: "Plex", Access: ServiceAccessAds},
-	{Code: ServiceMGMPlus, Name: "MGM+", Access: ServiceAccessSubscription},
-	{Code: ServiceCrunchyroll, Name: "Crunchyroll", Access: ServiceAccessSubscription},
-	{Code: ServiceStarz, Name: "Starz", Access: ServiceAccessSubscription},
-	{Code: ServiceAMCPlus, Name: "AMC+", Access: ServiceAccessSubscription},
+	{Code: ServiceMGMPlus, Name: "MGM+", Access: ServiceAccessSubscription, Downloads: DownloadsAnyPlan},
+	{Code: ServiceCrunchyroll, Name: "Crunchyroll", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceStarz, Name: "Starz", Access: ServiceAccessSubscription, Downloads: DownloadsAnyPlan},
+	{Code: ServiceAMCPlus, Name: "AMC+", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
 	{Code: ServiceESPNPlus, Name: "ESPN+", Access: ServiceAccessSubscription},
-	{Code: ServiceDiscoveryPlus, Name: "Discovery+", Access: ServiceAccessSubscription},
-	{Code: ServiceYouTubePremium, Name: "YouTube Premium", Access: ServiceAccessSubscription, FreeTierAdFree: true},
+	{Code: ServiceDiscoveryPlus, Name: "Discovery+", Access: ServiceAccessSubscription, Downloads: DownloadsAdFreePlan},
+	{Code: ServiceYouTubePremium, Name: "YouTube Premium", Access: ServiceAccessSubscription, FreeTierAdFree: true, Downloads: DownloadsAnyPlan},
 	{Code: ServiceXumoPlay, Name: "Xumo Play", Access: ServiceAccessAds},
 	{Code: ServiceFandangoFree, Name: "Fandango at Home Free", Access: ServiceAccessAds},
 }
@@ -108,6 +121,26 @@ var freeTierAdFree = func() map[string]bool {
 		}
 	}
 	return set
+}()
+
+// AllowsDownloads reports whether a subscriber can download titles from a
+// service's own catalog. adPlan says whether their plan there has ads.
+func AllowsDownloads(code string, adPlan bool) bool {
+	switch serviceDownloads[code] {
+	case DownloadsAnyPlan:
+		return true
+	case DownloadsAdFreePlan:
+		return !adPlan
+	}
+	return false
+}
+
+var serviceDownloads = func() map[string]string {
+	downloads := make(map[string]string, len(ServiceCatalog))
+	for _, s := range ServiceCatalog {
+		downloads[s.Code] = s.Downloads
+	}
+	return downloads
 }()
 
 var serviceAccess = func() map[string]string {

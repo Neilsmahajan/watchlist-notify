@@ -56,8 +56,8 @@ const (
 	// EmptyNothingStreaming: nothing they still want to watch is streaming
 	// on those services.
 	EmptyNothingStreaming = "nothing_streaming"
-	// EmptyNoMatch: titles are streaming, but none fits the type or the
-	// running time asked for.
+	// EmptyNoMatch: titles are streaming, but none fits the type, the
+	// running time or the wish to download that was asked for.
 	EmptyNoMatch = "no_match"
 	// EmptyExhausted: every title that fits was excluded, because it has
 	// been suggested already.
@@ -70,6 +70,10 @@ var emptyMessages = map[string]string{
 	EmptyNoMatch:          "Nothing streaming on your services fits that. Try a longer running time, or films and shows together.",
 	EmptyExhausted:        "That was every title that fits. Start over to see them again.",
 }
+
+// noDownloadMessage replaces the EmptyNoMatch message when the viewer asked
+// for something to download.
+const noDownloadMessage = "Nothing that fits is on a service that allows downloads on your plan. Free services and most plans with ads do not."
 
 // Lister builds the user's watchlist view; *watchlist.Lister is the real one.
 type Lister interface {
@@ -110,6 +114,10 @@ type Result struct {
 	// Model is the ID of the model that chose, or empty when no model was
 	// called: there was nothing to choose between.
 	Model string `json:"model"`
+	// Download is true when the viewer asked for titles to download, and the
+	// picks were limited to services that allow it on their plan (the
+	// providers with can_download).
+	Download bool `json:"download"`
 	// Message and EmptyReason explain an answer without picks.
 	Message     string `json:"message,omitempty"`
 	EmptyReason string `json:"empty_reason,omitempty" enums:"no_services,nothing_streaming,no_match,exhausted"`
@@ -166,9 +174,12 @@ func (r *Recommender) Tonight(ctx context.Context, user *models.User, req Reques
 		if err != nil {
 			return nil, err
 		}
-		result := &Result{Picks: []Pick{}, RemainingToday: remaining}
+		result := &Result{Picks: []Pick{}, RemainingToday: remaining, Download: req.wantsDownload()}
 		if len(candidates) == 0 {
 			result.EmptyReason, result.Message = emptyReason, emptyMessages[emptyReason]
+			if emptyReason == EmptyNoMatch && req.wantsDownload() {
+				result.Message = noDownloadMessage
+			}
 		}
 		for i := range candidates {
 			result.Picks = append(result.Picks, Pick{Item: candidates[i], Reason: plainReason(&candidates[i])})
@@ -201,7 +212,7 @@ func (r *Recommender) Tonight(ctx context.Context, user *models.User, req Reques
 		return nil, &ModelError{Err: err}
 	}
 
-	result := &Result{Picks: make([]Pick, 0, len(choices)), RemainingToday: remaining, Model: r.model.Model()}
+	result := &Result{Picks: make([]Pick, 0, len(choices)), RemainingToday: remaining, Model: r.model.Model(), Download: req.wantsDownload()}
 	for _, c := range choices {
 		item := shown[c.position]
 		reason := c.reason
@@ -245,6 +256,9 @@ func (r *Recommender) candidates(ctx context.Context, user *models.User, req Req
 		if req.MaxMinutes > 0 && (item.Runtime <= 0 || item.Runtime > req.MaxMinutes) {
 			continue
 		}
+		if req.wantsDownload() && len(serviceNames(&item, canDownload)) == 0 {
+			continue
+		}
 		fitting = append(fitting, item)
 	}
 	if len(fitting) == 0 {
@@ -283,7 +297,7 @@ func (r *Recommender) sample(candidates []watchlist.Item) []watchlist.Item {
 // plainReason is the reason given for a pick the model did not explain:
 // where it is streaming, which is true of every candidate.
 func plainReason(item *watchlist.Item) string {
-	names := serviceNames(item)
+	names := serviceNames(item, anyProvider)
 	switch len(names) {
 	case 0:
 		return "On your list and streaming now."
