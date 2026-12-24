@@ -125,7 +125,7 @@ func TestListAttachesMetadataAndAvailability(t *testing.T) {
 		Region:    "US",
 		CheckedAt: base.Add(-6 * time.Hour),
 		Link:      "https://example.test/movie:603",
-		Providers: []Provider{{Code: "netflix", Name: "Netflix", LogoPath: "/Netflix.jpg", Access: []string{"subscription"}, AdFree: true}},
+		Providers: []Provider{{Code: "netflix", Name: "Netflix", LogoPath: "/Netflix.jpg", Access: []string{"subscription"}, AdFree: true, CanDownload: true}},
 		Elsewhere: []Provider{{Name: "Amazon Video", LogoPath: "/Amazon Video.jpg", Access: []string{"rent", "buy"}}},
 		AdFree:    true,
 	}
@@ -498,7 +498,7 @@ func TestBuildAvailability(t *testing.T) {
 	got := BuildAvailability(snap, "US", active, nil)
 
 	wantProviders := []Provider{
-		{Code: "paramount_plus", Name: "Paramount+", LogoPath: "/Paramount Plus Premium.jpg", Access: []string{"subscription"}, AdFree: true},
+		{Code: "paramount_plus", Name: "Paramount+", LogoPath: "/Paramount Plus Premium.jpg", Access: []string{"subscription"}, AdFree: true, CanDownload: true},
 		{Code: "tubi", Name: "Tubi", LogoPath: "/Tubi TV.jpg", Access: []string{"free", "ads"}},
 	}
 	if !reflect.DeepEqual(got.Providers, wantProviders) {

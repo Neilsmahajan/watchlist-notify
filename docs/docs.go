@@ -1982,6 +1982,10 @@ const docTemplate = `{
         "github_com_neilsmahajan_watchlist-notify_internal_tonight.Result": {
             "type": "object",
             "properties": {
+                "download": {
+                    "description": "Download is true when the viewer asked for titles to download, and the\npicks were limited to services that allow it on their plan (the\nproviders with can_download).",
+                    "type": "boolean"
+                },
                 "empty_reason": {
                     "type": "string",
                     "enum": [
@@ -2163,6 +2167,10 @@ const docTemplate = `{
                 },
                 "ad_free": {
                     "description": "AdFree is meaningful only in Availability.Providers: the user's plan\non this service plays the title without ads.",
+                    "type": "boolean"
+                },
+                "can_download": {
+                    "description": "CanDownload is meaningful only in Availability.Providers: the service\nlets the user's plan download titles to watch offline. Whether it does\nfor this very title is not something any source we have says.",
                     "type": "boolean"
                 },
                 "code": {

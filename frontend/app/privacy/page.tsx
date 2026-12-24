@@ -13,7 +13,7 @@ export default function PrivacyPage() {
       <header className="mb-10 border-b border-line pb-8">
         <p className="eyebrow">Legal</p>
         <h1 className="display mt-4 text-4xl sm:text-6xl">Privacy Policy</h1>
-        <p className="slate mt-5 text-muted">Last updated November 2026</p>
+        <p className="slate mt-5 text-muted">Last updated December 2026</p>
       </header>
       <div className="prose-page">
         
@@ -129,7 +129,8 @@ export default function PrivacyPage() {
                 The titles on your watchlist that are streaming on your
                 services, up to 120 of them: each one&apos;s name, year, type,
                 running time, genres, rating, the names of your services that
-                have it, and the start of its description
+                have it, which of those play it without ads or allow downloads
+                on your plan, and the start of its description
               </li>
               <li>What you type or choose as your mood</li>
             </ul>

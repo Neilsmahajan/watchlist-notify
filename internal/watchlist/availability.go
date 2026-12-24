@@ -4,6 +4,7 @@
 package watchlist
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -38,6 +39,10 @@ type Provider struct {
 	// AdFree is meaningful only in Availability.Providers: the user's plan
 	// on this service plays the title without ads.
 	AdFree bool `json:"ad_free"`
+	// CanDownload is meaningful only in Availability.Providers: the service
+	// lets the user's plan download titles to watch offline. Whether it does
+	// for this very title is not something any source we have says.
+	CanDownload bool `json:"can_download"`
 }
 
 // accessOrder ranks access types for display, cheapest for the viewer first.
@@ -64,6 +69,13 @@ func adFree(p Provider, adPlans map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// canDownload reports whether a provider the user has offers downloads for the
+// title's tier on their plan. Only the subscription catalog counts: free,
+// ad-supported offers cannot be downloaded, YouTube's free movies included.
+func canDownload(p Provider, adPlans map[string]bool) bool {
+	return slices.Contains(p.Access, models.AccessSubscription) && models.AllowsDownloads(p.Code, adPlans[p.Code])
 }
 
 // BuildAvailability turns a stored snapshot into a user's view of it. active
@@ -130,6 +142,7 @@ func BuildAvailability(snap models.RegionSnapshot, region string, active, adPlan
 		}
 		if mine {
 			g.provider.AdFree = adFree(g.provider, adPlans)
+			g.provider.CanDownload = canDownload(g.provider, adPlans)
 			out.AdFree = out.AdFree || g.provider.AdFree
 			out.Providers = append(out.Providers, g.provider)
 		} else {

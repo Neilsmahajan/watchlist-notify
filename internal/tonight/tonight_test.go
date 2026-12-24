@@ -289,6 +289,71 @@ func TestExcludedItemsAreNotCandidates(t *testing.T) {
 	}
 }
 
+// Asking for downloads is a filter, not a hint to the model: Hulu with ads
+// does not allow them, whatever the model would have said.
+func TestDownloadMoodKeepsOnlyServicesThatAllowIt(t *testing.T) {
+	const mood = "Movies I can download on my streaming services"
+	setup := func(t *testing.T) *fixture {
+		f := newFixture(t, generous)
+		f.user.Services[1].Plan = models.PlanAds // Hulu
+		for i := range 5 {
+			f.add(title{name: fmt.Sprintf("Hulu %d", i), provider: hulu})
+		}
+		return f
+	}
+
+	t.Run("the model sees only downloadable titles", func(t *testing.T) {
+		f := setup(t)
+		f.addMany("Netflix", 4)
+		result := f.mustTonight(Request{Mood: mood})
+		if got, want := f.model.shownTitles(t), []string{"Netflix 01", "Netflix 02", "Netflix 03", "Netflix 04"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("candidates = %v, want %v", got, want)
+		}
+		if !result.Download {
+			t.Error("the result does not say it was limited to downloads")
+		}
+	})
+	t.Run("too few for the model", func(t *testing.T) {
+		f := setup(t)
+		f.addMany("Netflix", 2)
+		result := f.mustTonight(Request{Mood: mood})
+		if got, want := pickTitles(result), []string{"Netflix 01", "Netflix 02"}; !reflect.DeepEqual(got, want) || !result.Download {
+			t.Errorf("picks = %v (download %v), want %v", got, result.Download, want)
+		}
+	})
+	t.Run("none", func(t *testing.T) {
+		result := setup(t).mustTonight(Request{Mood: mood})
+		if len(result.Picks) != 0 || result.EmptyReason != EmptyNoMatch || result.Message != noDownloadMessage {
+			t.Errorf("result = %+v, want no picks and the download message", result)
+		}
+	})
+	t.Run("another mood", func(t *testing.T) {
+		f := setup(t)
+		result := f.mustTonight(Request{Mood: "something light"})
+		if len(f.model.shownTitles(t)) != 5 || result.Download {
+			t.Errorf("a mood without downloads was filtered: %v", f.model.shownTitles(t))
+		}
+	})
+}
+
+func TestWantsDownload(t *testing.T) {
+	for mood, want := range map[string]bool{
+		"Movies I can download on my streaming services": true,
+		"Something light. DOWNLOADABLE":                  true,
+		"to watch offline":                               true,
+		"off-line":                                       true,
+		"a cabin with no wifi":                           true,
+		"without internet":                               true,
+		"":                                               false,
+		"something light":                                false,
+		"a thriller about the internet":                  false,
+	} {
+		if got := (Request{Mood: mood}).wantsDownload(); got != want {
+			t.Errorf("wantsDownload(%q) = %v, want %v", mood, got, want)
+		}
+	}
+}
+
 // --- no call to make ---
 
 func TestNoCandidatesExplainsWhyWithoutCallingTheModel(t *testing.T) {
@@ -557,7 +622,7 @@ func TestPromptDescribesEachTitleCompactly(t *testing.T) {
 	lines := strings.Split(f.model.message, "\n")
 
 	overview := strings.TrimSpace(strings.Repeat("word ", 40))[:overviewLength-1] + "…"
-	want := `{"i":1,"title":"The Long One","year":2020,"type":"movie","minutes":136,"genres":["Drama","Mystery"],"rating":7.5,"on":["Hulu"],"overview":"` + overview + `"}`
+	want := `{"i":1,"title":"The Long One","year":2020,"type":"movie","minutes":136,"genres":["Drama","Mystery"],"rating":7.5,"on":["Hulu"],"no_ads":["Hulu"],"download":["Hulu"],"overview":"` + overview + `"}`
 	if lines[1] != want {
 		t.Errorf("first title =\n%s\nwant\n%s", lines[1], want)
 	}
@@ -571,7 +636,7 @@ func TestPromptDescribesEachTitleCompactly(t *testing.T) {
 		t.Errorf("a request without a mood does not say so: %s", lines[len(lines)-1])
 	}
 	// The second title: no overview, so no overview key.
-	if want := `{"i":2,"title":"Title 01","year":2020,"type":"movie","minutes":100,"genres":["Drama","Mystery"],"rating":7.5,"on":["Netflix"]}`; lines[2] != want {
+	if want := `{"i":2,"title":"Title 01","year":2020,"type":"movie","minutes":100,"genres":["Drama","Mystery"],"rating":7.5,"on":["Netflix"],"no_ads":["Netflix"],"download":["Netflix"]}`; lines[2] != want {
 		t.Errorf("second title =\n%s\nwant\n%s", lines[2], want)
 	}
 }
@@ -826,10 +891,10 @@ func TestPromptSizeIsBounded(t *testing.T) {
 	if len(lines) != MaxCandidates+3 {
 		t.Errorf("the message has %d lines, want %d titles and three more", len(lines), MaxCandidates)
 	}
-	if longest > 520 {
-		t.Errorf("a title takes %d characters, want at most 520", longest)
+	if longest > 560 {
+		t.Errorf("a title takes %d characters, want at most 560", longest)
 	}
-	if total > 65_000 {
-		t.Errorf("the largest prompt is %d characters, want at most 65,000", total)
+	if total > 70_000 {
+		t.Errorf("the largest prompt is %d characters, want at most 70,000", total)
 	}
 }

@@ -12,6 +12,9 @@ export type Provider = {
   access?: string[]; // subscription | free | ads | rent | buy
   // Only on the user's own services: their plan plays this title without ads.
   ad_free?: boolean;
+  // The service lets the user's plan download titles; not a promise about
+  // this one.
+  can_download?: boolean;
 };
 
 // Where a title can be watched in the user's region, as stored by the API.

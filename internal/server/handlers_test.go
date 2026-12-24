@@ -234,7 +234,7 @@ func TestListWatchlistResponseShape(t *testing.T) {
 	}
 
 	av := matrix["availability"].(map[string]any)
-	wantProviders := []any{map[string]any{"code": "netflix", "name": "Netflix", "logo_path": "/logo.jpg", "access": []any{"subscription"}, "ad_free": true}}
+	wantProviders := []any{map[string]any{"code": "netflix", "name": "Netflix", "logo_path": "/logo.jpg", "access": []any{"subscription"}, "ad_free": true, "can_download": true}}
 	if !reflect.DeepEqual(av["providers"], wantProviders) {
 		t.Errorf("providers = %v, want %v", av["providers"], wantProviders)
 	}

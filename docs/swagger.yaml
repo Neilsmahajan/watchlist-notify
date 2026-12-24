@@ -203,6 +203,12 @@ definitions:
     type: object
   github_com_neilsmahajan_watchlist-notify_internal_tonight.Result:
     properties:
+      download:
+        description: |-
+          Download is true when the viewer asked for titles to download, and the
+          picks were limited to services that allow it on their plan (the
+          providers with can_download).
+        type: boolean
       empty_reason:
         enum:
         - no_services
@@ -351,6 +357,12 @@ definitions:
         description: |-
           AdFree is meaningful only in Availability.Providers: the user's plan
           on this service plays the title without ads.
+        type: boolean
+      can_download:
+        description: |-
+          CanDownload is meaningful only in Availability.Providers: the service
+          lets the user's plan download titles to watch offline. Whether it does
+          for this very title is not something any source we have says.
         type: boolean
       code:
         description: Code is our service code; empty for providers we do not model.

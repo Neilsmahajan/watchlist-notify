@@ -54,6 +54,9 @@ const fixtures = JSON.parse(
   ),
 );
 
+// Services that allow downloads on a plan with ads too (internal/models).
+const DOWNLOAD_ANY_PLAN = new Set(["netflix", "prime_video", "apple_tv_plus", "starz", "mgm_plus"]);
+
 const CATALOG = [
   ["netflix", "Netflix", "subscription", "/rK1KljqmbvO9HQa1PBFLILWah72.png"],
   ["prime_video", "Prime Video", "subscription", "/gMZdpavHmxFNnLpMHwVxfqeux2g.png"],
@@ -131,9 +134,12 @@ function buildAvailability(fixture, active, adPlans = new Set()) {
     if (active.has(code)) {
       // Ad-free: a paid service whose plan the user has not marked as having ads.
       entry.ad_free = service.access === "subscription" && !adPlans.has(code);
+      entry.can_download =
+        service.access === "subscription" && (DOWNLOAD_ANY_PLAN.has(code) || !adPlans.has(code));
       providers.push(entry);
     } else {
       entry.ad_free = false;
+      entry.can_download = false;
       elsewhere.push(entry);
     }
   }
@@ -507,6 +513,9 @@ const TONIGHT_EMPTY = {
   exhausted: "That was every title that fits. Start over to see them again.",
 };
 
+const TONIGHT_NO_DOWNLOAD =
+  "Nothing that fits is on a service that allows downloads on your plan. Free services and most plans with ads do not.";
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function nextUtcMidnight() {
@@ -537,9 +546,17 @@ async function tonight(account, json) {
   }
 
   const left = () => Math.max(0, TONIGHT_LIMIT - tonightUsed);
+  const download = /\bdownload|\boff-?line\b|\b(no|without) (wi-?fi|internet)\b/i.test(mood);
   const none = (reason) => ({
     status: 200,
-    body: { picks: [], remaining_today: left(), model: "", message: TONIGHT_EMPTY[reason], empty_reason: reason },
+    body: {
+      picks: [],
+      remaining_today: left(),
+      model: "",
+      download,
+      message: download && reason === "no_match" ? TONIGHT_NO_DOWNLOAD : TONIGHT_EMPTY[reason],
+      empty_reason: reason,
+    },
   });
 
   const active = activeCodes(account.user);
@@ -550,7 +567,10 @@ async function tonight(account, json) {
     .filter(isAvailable);
   if (streaming.length === 0 || tonightMode === "empty") return none("nothing_streaming");
   const fitting = streaming.filter(
-    (row) => (!type || row.type === type) && (!maxMinutes || (row.runtime > 0 && row.runtime <= maxMinutes)),
+    (row) =>
+      (!type || row.type === type) &&
+      (!maxMinutes || (row.runtime > 0 && row.runtime <= maxMinutes)) &&
+      (!download || row.availability.providers.some((p) => p.can_download)),
   );
   if (fitting.length === 0) return none("no_match");
   const candidates = fitting.filter((row) => !exclude.includes(row.id));
@@ -562,6 +582,7 @@ async function tonight(account, json) {
       picks: rows.map((row, index) => ({ item: without(row, "services"), reason: reason(row, index) })),
       remaining_today: left(),
       model,
+      download,
     },
   });
   // Three or fewer: there is no choice to make, so no model and no count.
