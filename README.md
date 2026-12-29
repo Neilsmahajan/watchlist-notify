@@ -72,7 +72,7 @@ The API's cold start on Cloud Run measured 1.65 s for `/health`, against 0.16 to
 
 ## Run it locally
 
-You need Go 1.25 or later, Docker (for a local MongoDB), and Node 22 with pnpm for the frontend. A TMDb API key and an Auth0 tenant are needed to run the API end to end.
+You need Go 1.26 or later, Docker (for a local MongoDB), and Node 22 with pnpm for the frontend. A TMDb API key and an Auth0 tenant are needed to run the API end to end.
 
 ```bash
 # API: copy .example.env to .env and fill it in, then
